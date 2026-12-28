@@ -198,7 +198,7 @@ dialog { color: inherit; border: 0; padding: 0; }
 .note-list input { min-height: 48px; border: 1.5px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 0 14px; width: 100%; }
 .note-list b { text-align: right; font-weight: 500; }
 
-.says { position: fixed; inset: auto auto 28px 50%; margin: 0; padding: 0; border: 0; background: none; overflow: visible; translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); pointer-events: none; }
+.says { position: fixed; inset: 12px auto auto 50%; margin: 0; padding: 0; border: 0; background: none; overflow: visible; translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); pointer-events: none; }
 .say { pointer-events: auto; background: var(--ink); color: var(--page); padding: 8px 20px; min-height: 48px; display: flex; align-items: center; gap: 18px; border-radius: var(--radius); font-weight: 500; animation: rise .22s var(--ease); }
 .say.bad { background: #b3261e; color: #fff; }
 .say button { min-height: 44px; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
@@ -244,7 +244,6 @@ dialog { color: inherit; border: 0; padding: 0; }
   .only-phone { display: grid; }
   .plain.only-phone { display: inline-flex; justify-self: start; }
   .wide-only { display: none; }
-  .says { bottom: 78px; }
 }
 @media (max-width: 520px) {
   h1 { font-size: 30px; }

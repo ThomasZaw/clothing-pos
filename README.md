@@ -72,4 +72,4 @@ One test does thousands of random things to a shop, then checks that the books s
 ## Licence
 
 [MIT](LICENSE). Made by ZeonaX in Yangon. The shops and customers are made up.
-Preact and htm are in `vendor/` (Apache 2.0 and MIT), icons are Phosphor (MIT), and each font has its licence in `fonts/`.
+Preact and htm are in `vendor/` (MIT and Apache 2.0), icons are Phosphor (MIT), and each font has its licence in `fonts/`.
