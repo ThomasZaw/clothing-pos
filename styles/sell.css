@@ -65,7 +65,7 @@
 /* Pay takes the whole screen: nothing else matters now. */
 .pay-screen { width: 100vw; height: 100dvh; max-width: none; max-height: none; background: var(--page); overflow: auto; animation: fade .18s; }
 .take { min-height: 100%; padding: 20px 24px 40px; display: grid; grid-template-rows: auto 1fr; }
-.take-main { width: min(680px, 100%); margin: auto; display: grid; gap: 18px; }
+.take-main { width: min(680px, 100%); margin: auto; display: grid; gap: 18px; outline: 0; }
 .take-label { color: var(--quiet); font-size: 18px; }
 .take-due { font-family: var(--head); font-size: clamp(54px, 9vw, 92px); line-height: 1; margin-top: -10px; font-variant-numeric: lining-nums tabular-nums; }
 .take-due.words { font-size: clamp(38px, 5vw, 60px); margin: 0; }

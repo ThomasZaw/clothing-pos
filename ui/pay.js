@@ -1,4 +1,4 @@
-import { html, useEffect, useRef, useState } from '../vendor/preact-htm.js';
+import { html, useEffect, useLayoutEffect, useRef, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { format, likelyCash, roundDown, settle, sum } from '../engine/money.js';
 import { cx, Icon, Ks, Money, NOTES, Pick, Text } from './parts.js';
@@ -13,7 +13,7 @@ export function Pay({ onClose }) {
   const [bill] = useState(cart);
   const [due] = useState(() => rules.dueOf(shop, bill));
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = box.current;
     dialog.showModal();
     return () => dialog.close();
@@ -49,6 +49,8 @@ function Take({ bill, due, onBack, onDone }) {
   const refs = [...shop.sales.values()].flatMap((s) => s.payments.map((p) => p.ref)).filter(Boolean);
   const isUsed = !isCash && ref.trim() && refs.includes(ref.trim());
 
+  const ready = giveBack || (isCash ? given >= cashDue : now.amount <= left);
+
   async function finish(payments) {
     if (busy) return;
     setBusy(true);
@@ -59,6 +61,8 @@ function Take({ bill, due, onBack, onDone }) {
     onDone(id);
   }
   function add() {
+    // Enter also comes here, and it does not know that the button is off.
+    if (!ready) return;
     if (giveBack) return finish([{ way, ref: ref.trim() }]);
     if (result.ok) return finish([...parts, ...(left ? [now] : [])]);
     setParts([...parts, now]);
@@ -68,7 +72,8 @@ function Take({ bill, due, onBack, onDone }) {
   }
   const type = (digits) => setGiven((old) => Math.min(99999999, Number(`${old}${digits}`)));
 
-  useEffect(() => {
+  // Before the next key, not after the next paint. A fast hand types faster than the screen draws.
+  useLayoutEffect(() => {
     const keys = (event) => {
       const isCovered = document.querySelectorAll('dialog[open]').length > 1;
       if (isCovered || event.target.tagName === 'INPUT') return;
@@ -80,7 +85,6 @@ function Take({ bill, due, onBack, onDone }) {
     return () => removeEventListener('keydown', keys);
   });
 
-  const ready = giveBack || (isCash ? given >= cashDue : now.amount <= left);
   const label = () => {
     if (giveBack) return `Give back ${format(isCash ? cashDue : left)} Ks`;
     if (isCash) return ready ? 'Take the cash' : `${format(cashDue - given)} Ks to go`;
@@ -90,7 +94,7 @@ function Take({ bill, due, onBack, onDone }) {
 
   return html`<div class="take">
     <button class="round" onClick=${onBack} aria-label="Back to the bill"><${Icon} name="back" /></button>
-    <div class="take-main">
+    <div class="take-main" tabindex="-1" autofocus>
       <p class="take-label">${giveBack ? 'Give back' : parts.length ? 'Still to pay' : 'To pay'}</p>
       <p class="take-due"><${Ks} of=${isCash ? cashDue : left} /></p>
       ${parts.map((p) => html`<p class="quiet">${WAYS[p.way]} ${format(p.amount)} Ks is in.</p>`)}
