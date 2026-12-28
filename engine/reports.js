@@ -70,11 +70,13 @@ export function bestSellers(shop, period, keyOf) {
   return [...rows.values()].sort((a, b) => b.total - a.total);
 }
 
+// After returns: an exchange is one piece sold and one piece back, so it adds nothing.
 export function counts(shop, period) {
   const sales = salesIn(shop, period);
   const real = sales.filter((sale) => sale.lines.length);
-  const pieces = sum(real, (sale) => sum(sale.lines, (l) => l.qty));
-  const total = sum(real, (sale) => sale.total);
+  const qty = (lines = []) => sum(lines, (l) => l.qty);
+  const pieces = sum(sales, (sale) => qty(sale.lines) - qty(sale.back?.lines));
+  const total = sum(real, (sale) => sale.total - (sale.back?.credit ?? 0));
   return {
     sales: real.length,
     pieces,
@@ -101,7 +103,9 @@ export function sleeping(shop, days = 45, now = Date.now()) {
     .map((product) => {
       const own = Object.values(shop.variants).filter((v) => v.product === product.id);
       const stock = own.map((v) => stockOf(shop, v.id));
-      const since = Math.floor((now - (lastSold.get(product.id) ?? 0)) / DAY);
+      // Something that never sold is as old as its first day in the shop.
+      const arrived = Math.min(now, ...own.map((v) => shop.stock[v.id]?.moves[0]?.at ?? now));
+      const since = Math.floor((now - (lastSold.get(product.id) ?? arrived)) / DAY);
       return { product, since, qty: sum(stock, (s) => s.all), value: sum(stock, (s) => s.value) };
     })
     .filter(({ since, qty }) => since >= days && qty > 0)
@@ -109,9 +113,11 @@ export function sleeping(shop, days = 45, now = Date.now()) {
 }
 
 // Of everything we had, how much did we sell? Over 60% in a season is healthy for clothes.
-export function sellThrough(shop, period, product) {
+export function sellThrough(shop, period, product, sold) {
   const own = Object.values(shop.variants).filter((v) => v.product === product);
-  const left = sum(own, (v) => stockOf(shop, v.id).all);
-  const sold = bestSellers(shop, period, (v) => v.product).find((r) => r.key === product)?.qty ?? 0;
-  return sold + left > 0 ? Math.round((sold / (sold + left)) * 100) : 0;
+  const moves = own.flatMap((v) => shop.stock[v.id]?.moves ?? []).filter((m) => m.place !== 'bad' && inside(period)(m));
+  const before = sum(own, (v) => stockOf(shop, v.id).all) - sum(moves, (m) => m.qty);
+  const arrived = sum(moves.filter((m) => ['start', 'receive'].includes(m.type)), (m) => m.qty);
+  const had = before + arrived;
+  return had > 0 ? Math.min(100, Math.max(0, Math.round((sold / had) * 100))) : 0;
 }

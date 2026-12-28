@@ -21,6 +21,7 @@ export function Receipt({ shop, sale }) {
   const nameOf = (line) => shop.products[full(line).product].name;
   const before = sum(sale.lines, (l) => l.price * l.qty);
   const saved = before - sale.total;
+  const tax = sale.tax - (sale.back?.tax ?? 0);
   const paidIn = sale.payments.filter((p) => p.amount > 0);
   const paidOut = sale.payments.filter((p) => p.amount < 0);
 
@@ -37,13 +38,13 @@ export function Receipt({ shop, sale }) {
     </div>`)}
     ${sale.back?.lines.map((line) => html`<div class="r-item">
       <span>${nameOf(line)}<small>${variantName(full(line))}, came back</small></span>
-      <span>${format(-line.total)}</span>
+      <span>${format(-(line.credit ?? line.total))}</span>
     </div>`)}
     <div class="r-sum">
       ${saved > 0 && html`<${Row} name=${sale.level ? `${sale.level} member` : 'Discount'} amount=${-saved} />`}
       ${sale.aside && html`<${Row} name="Already paid" amount=${sale.due - sale.total} />`}
       <${Row} name=${sale.due < 0 ? 'Give back' : 'Total'} amount=${Math.abs(sale.due)} strong />
-      ${sale.tax > 0 && html`<${Row} name=${`Tax inside, ${settings.tax}%`} amount=${sale.tax} />`}
+      ${tax !== 0 && html`<${Row} name=${`${tax > 0 ? 'Tax inside' : 'Tax given back'}, ${sale.taxPercent}%`} amount=${tax} />`}
       ${sale.rounding !== 0 && html`<${Row} name="Rounded" amount=${-sale.rounding} />`}
       ${paidIn.map((p) => html`<${Row} name=${WAYS[p.way]} amount=${p.way === 'cash' ? p.given : p.amount} />`)}
       ${paidOut.map((p) => html`<${Row} name=${`${WAYS[p.way]}, given back`} amount=${-p.amount} />`)}

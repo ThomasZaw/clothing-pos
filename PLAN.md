@@ -37,6 +37,7 @@ A mistake is fixed with a new record, so the history always tells the truth. Eve
 - Stock is valued at average cost. Transport is shared into it. The last piece takes whatever value is left, so nothing stays behind.
 - Damaged pieces leave the shelf at once and their cost becomes a loss. They can still go back to the supplier.
 - Cash can round down to 50 Ks. Other payments are exact. Prices already include tax.
+- A refund is what the customer really paid. Cash refunds round down too, so each visit can leave up to 49 Ks with the shop.
 
 ### One example in numbers
 
@@ -77,4 +78,4 @@ The customer brings back one shirt: they get 34,200, half of 68,400. If a shirt 
 - [x] Clean at 360, 768, 1280 and 1440 px, by touch and by keyboard
 - [x] Works after the internet is turned off
 - [x] Five shops look and work differently on the same engine
-- [ ] Another developer reviewed the code
+- [x] A second review (by Codex) found 39 problems in the rules and screens. All of them were fixed or answered here, and the money ones now have a test

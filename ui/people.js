@@ -2,7 +2,7 @@ import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { format } from '../engine/money.js';
 import { cx, dayName, Empty, fullDate, Icon, Ks, Money, Photo, Pick, Sheet, Text, variantName } from './parts.js';
-import { WAYS } from './receipt.js';
+import { Receipt, WAYS } from './receipt.js';
 import { useShop } from './store.js';
 
 const find = (shop, text) => {
@@ -140,7 +140,8 @@ function AsideSheet({ item, onClose }) {
   const { shop, act, say } = useShop();
   const left = item.total - item.paid;
   const [amount, setAmount] = useState(left);
-  const [way, setWay] = useState('cash');
+  const [way, setWay] = useState(shop.settings.ways[0]);
+  const [saleId, setSaleId] = useState(null);
   const [fee, setFee] = useState(0);
   const [cancelling, setCancelling] = useState(false);
   const [id] = useState(crypto.randomUUID());
@@ -149,10 +150,10 @@ function AsideSheet({ item, onClose }) {
   async function pay(event) {
     event.preventDefault();
     const all = amount >= left;
-    const payment = { way, amount: Math.min(amount, left), given: left };
     const rule = all ? rules.asideCollect : rules.asidePay;
-    if (!(await act(rule, { aside: item.id, payments: left ? [payment] : [] }, id))) return;
-    say(all ? 'Paid and collected.' : 'Payment saved.');
+    if (!(await act(rule, { aside: item.id, payments: left ? [{ way, amount, given: amount }] : [] }, id))) return;
+    if (all) return setSaleId(id);
+    say('Payment saved.');
     onClose();
   }
   async function cancel(event) {
@@ -160,6 +161,14 @@ function AsideSheet({ item, onClose }) {
     if (!(await act(rules.asideCancel, { aside: item.id, fee, way }, id))) return;
     say(`Back on the shelf. Give back ${format(item.paid - fee)} Ks.`);
     onClose();
+  }
+  const sale = shop.sales.get(saleId);
+  if (sale) {
+    return html`<${Sheet} title="Paid and collected" onClose=${onClose}>
+      ${sale.change > 0 && html`<p class="figure">Change <${Ks} of=${sale.change} /></p>`}
+      <${Receipt} shop=${shop} sale=${sale} />
+      <div class="row end"><button class="second" onClick=${() => print()}>Print</button>
+        <button class="main" onClick=${onClose}>Done</button></div><//>`;
   }
   return html`<${Sheet} title=${shop.customers[item.customer].name} onClose=${onClose}>
     <p class="quiet">${format(item.paid)} Ks paid of ${format(item.total)} Ks.</p>

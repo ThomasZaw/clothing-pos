@@ -1,7 +1,7 @@
 import { html, useEffect, useRef, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
-import { format, likelyCash, settle, sum } from '../engine/money.js';
-import { cx, Icon, Ks, Money, Pick, Text } from './parts.js';
+import { format, likelyCash, roundDown, settle, sum } from '../engine/money.js';
+import { cx, Icon, Ks, Money, NOTES, Pick, Text } from './parts.js';
 import { Receipt, WAYS } from './receipt.js';
 import { newCart, useShop } from './store.js';
 
@@ -11,10 +11,7 @@ export function Pay({ onClose }) {
   const box = useRef();
   // I keep the bill as it was when Pay opened, because the cart is emptied as soon as it is saved.
   const [bill] = useState(cart);
-  const [due] = useState(() => {
-    const back = bill.back ? rules.returnValue(shop.sales.get(bill.back.sale), bill.back.lines) : [];
-    return rules.priceCart(shop, bill).total - sum(back, (l) => l.total);
-  });
+  const [due] = useState(() => rules.dueOf(shop, bill));
 
   useEffect(() => {
     const dialog = box.current;
@@ -48,7 +45,7 @@ function Take({ bill, due, onBack, onDone }) {
   const isCash = way === 'cash';
   const now = isCash ? { way, given } : { way, amount: amount || left, ref: ref.trim() };
   const result = settle(left, isCash ? [{ way, given }] : [{ way, amount: now.amount }], cashStep);
-  const cashDue = left - (settle(left, [{ way: 'cash', given: 1e12 }], cashStep).rounding ?? 0);
+  const cashDue = roundDown(left, cashStep);
   const refs = [...shop.sales.values()].flatMap((s) => s.payments.map((p) => p.ref)).filter(Boolean);
   const isUsed = !isCash && ref.trim() && refs.includes(ref.trim());
 
@@ -67,7 +64,7 @@ function Take({ bill, due, onBack, onDone }) {
     setParts([...parts, now]);
     setAmount(0);
     setRef('');
-    setWay('cash');
+    setWay(ways.find((w) => w !== way) ?? way);
   }
   const type = (digits) => setGiven((old) => Math.min(99999999, Number(`${old}${digits}`)));
 
@@ -126,14 +123,14 @@ function Take({ bill, due, onBack, onDone }) {
   </div>`;
 }
 
-const NOTES = [10000, 5000, 1000, 500, 200, 100, 50];
 function notesFor(amount) {
   let left = amount;
-  return NOTES.flatMap((note) => {
+  const notes = NOTES.flatMap((note) => {
     const n = Math.floor(left / note);
     left -= n * note;
     return n ? [`${n} x ${format(note)}`] : [];
-  }).join(',  ');
+  });
+  return [...notes, ...(left ? [`${left} in small money`] : [])].join(',  ');
 }
 
 function Done({ sale, onNext }) {

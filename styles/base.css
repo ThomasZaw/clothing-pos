@@ -172,6 +172,8 @@ table { border-collapse: collapse; width: 100%; }
 .bars i { flex: 1; height: 100%; display: flex; align-items: flex-end; padding: 0 min(2px, 8%); }
 .bars i b { flex: 1; background: var(--ink); opacity: .26; border-radius: 3px 3px 0 0; transform-origin: bottom; animation: grow .5s calc(var(--i) * 9ms) var(--ease) backwards; }
 .bars i.on b { background: var(--accent); opacity: 1; }
+.bars .has-minus { margin-bottom: 70px; height: 120px; }
+.bars i.minus b { background: #b3261e; opacity: .8; transform: translateY(100%); animation: none; border-radius: 0 0 3px 3px; }
 .bars > p { display: flex; justify-content: space-between; font-size: 14px; color: var(--quiet); }
 @keyframes grow { from { transform: scaleY(0); } }
 .size-bar { display: flex; align-items: center; gap: 10px; min-height: 40px; }
@@ -196,7 +198,7 @@ dialog { color: inherit; border: 0; padding: 0; }
 .note-list input { min-height: 48px; border: 1.5px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 0 14px; width: 100%; }
 .note-list b { text-align: right; font-weight: 500; }
 
-.says { position: fixed; z-index: 9; left: 50%; bottom: 28px; translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); pointer-events: none; }
+.says { position: fixed; inset: auto auto 28px 50%; margin: 0; padding: 0; border: 0; background: none; overflow: visible; translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); pointer-events: none; }
 .say { pointer-events: auto; background: var(--ink); color: var(--page); padding: 8px 20px; min-height: 48px; display: flex; align-items: center; gap: 18px; border-radius: var(--radius); font-weight: 500; animation: rise .22s var(--ease); }
 .say.bad { background: #b3261e; color: #fff; }
 .say button { min-height: 44px; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }

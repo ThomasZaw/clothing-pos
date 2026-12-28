@@ -12,7 +12,7 @@ const dateText = (at) => new Date(at).toLocaleDateString('en-CA');
 export function SetAside({ total, onClose }) {
   const { shop, cart, setCart, act, say } = useShop();
   const [amount, setAmount] = useState(Math.ceil(total / 5 / 1000) * 1000);
-  const [way, setWay] = useState('cash');
+  const [way, setWay] = useState(shop.settings.ways[0]);
   const [until, setUntil] = useState(dateText(Date.now() + 2 * WEEK));
   const [id] = useState(crypto.randomUUID());
   const customer = shop.customers[cart.customer];

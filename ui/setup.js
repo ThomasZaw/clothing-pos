@@ -5,9 +5,9 @@ import { variantId } from '../engine/state.js';
 import { COLOURS, GARMENTS, photoOf } from '../shops/garments.js';
 import { SHOPS } from '../shops/index.js';
 import { sampleRecords } from '../shops/sample.js';
-import { cx, fullDate, Icon, Ks, Money, Photo, Pick, Select, Sheet, Text } from './parts.js';
+import { cx, fullDate, Ks, Money, Photo, Pick, Select, Sheet, Text } from './parts.js';
 import { WAYS } from './receipt.js';
-import { useShop } from './store.js';
+import { startOver, useShop } from './store.js';
 
 const VIEWS = [['shop', 'Shop'], ['items', 'Items'], ['staff', 'Staff'], ['data', 'Backup']];
 
@@ -178,10 +178,10 @@ function Data() {
   const sample = () => setWaiting({ title: 'Start again?', records: sampleRecords(SHOPS[name]), text: 'Everything you did here will be replaced with fresh sample data.' });
   async function replace() {
     await log.replaceWith(waiting.records);
-    location.reload();
+    startOver(name);
   }
   return html`<div class="stack narrow">
-    <p>${shop.seen.size.toLocaleString('en')} records live in this browser, and nowhere else. ${shop.backupAt ? `Last backup: ${fullDate(shop.backupAt)}.` : 'There is no backup yet.'}</p>
+    <p>${shop.seen.size.toLocaleString('en')} records live in this browser, and nowhere else. ${shop.backupAt ? `Last backup made: ${fullDate(shop.backupAt)}.` : 'There is no backup yet.'}</p>
     <div class="row"><button class="main" onClick=${save}>Save a backup</button>
       <label class="second file">Open a backup<input type="file" accept="application/json" onChange=${read} /></label></div>
     <p class="quiet">Keep the file on another device. It holds customer names and phone numbers, so keep it private.</p>

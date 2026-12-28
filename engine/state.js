@@ -15,6 +15,7 @@ export function emptyShop() {
     suppliers: {},
     stock: {},
     lastCost: {},
+    lastCount: {},
     balances: {},
     sales: new Map(),
     orders: {},
@@ -27,6 +28,8 @@ export function emptyShop() {
 }
 
 export const openDay = (shop) => shop.days.find((day) => !day.closedAt);
+export const forSale = (shop, variant) =>
+  Boolean(shop.variants[variant]?.active && shop.products[shop.variants[variant].product].active);
 export const variantId = (product, colour, size) => [product, colour, size].join('/');
 
 const byType = {
@@ -64,7 +67,7 @@ const byType = {
   asideCancel: (shop, { data }) => (shop.asides[data.aside].status = 'cancelled'),
 
   order(shop, { id, at, data }) {
-    const lines = data.lines.map((line) => ({ ...line, got: 0 }));
+    const lines = data.lines.map((line) => ({ ...line, got: 0, sent: 0 }));
     shop.orders[id] = { id, at, ...data, lines, open: true, owed: 0, total: 0 };
   },
   receive(shop, { at, data }) {
@@ -74,14 +77,29 @@ const byType = {
       line.got += qty;
       shop.lastCost[line.variant] = Math.round(value / qty);
     }
-    order.receivedAt = at;
+    if (data.lines.length) order.receivedAt = at;
     order.owed += data.goods;
     order.total += data.goods;
     order.open = !data.last && order.lines.some((line) => line.got < line.qty);
   },
-  sendBack: (shop, { data }) => (shop.orders[data.order].owed -= data.credit),
+  sendBack(shop, { data }) {
+    const order = shop.orders[data.order];
+    order.owed -= data.credit - data.refund;
+    order.lines[data.index].sent += data.qty;
+  },
   paySupplier: (shop, { data }) => (shop.orders[data.order].owed -= data.amount),
   start: (shop, { data }) => data.stock.forEach((l) => (shop.lastCost[l.variant] = l.cost)),
+  count(shop, { id, data }) {
+    for (const { variant, cost } of data.lines) {
+      shop.lastCount[`${data.place} ${variant}`] = id;
+      if (cost !== undefined) shop.lastCost[variant] = cost;
+    }
+  },
+  move: () => {},
+  damage: () => {},
+  expense: () => {},
+  transfer: () => {},
+  checkPocket: () => {},
 };
 
 // Adds one record to the shop. The same record twice changes nothing.
@@ -89,11 +107,14 @@ export function apply(shop, record) {
   if (shop.seen.has(record.id)) return shop;
   checkBalance(record);
   shop.seen.add(record.id);
-  byType[record.type]?.(shop, record);
+  if (!byType[record.type]) throw new Error(`Unknown record: ${record.type}`);
+  byType[record.type](shop, record);
 
   for (const { variant, place, qty, value } of record.moves ?? []) {
+    if (!shop.variants[variant]) throw new Error(`Unknown item: ${variant}`);
     const stock = (shop.stock[variant] ??= { shop: 0, store: 0, aside: 0, bad: 0, value: 0, moves: [] });
     stock[place] += qty;
+    if (stock[place] < 0) throw new Error(`Stock below zero: ${variant}`);
     stock.value += value;
     stock.moves.push({ at: record.at, by: record.by, type: record.type, ref: record.id, place, qty });
   }

@@ -90,6 +90,8 @@ export function Stepper({ value, onChange, min = 0, max = 999, label }) {
   </div>`;
 }
 
+export const NOTES = [10000, 5000, 1000, 500, 200, 100, 50];
+
 export const Empty = ({ title, children }) =>
   html`<div class="empty"><p class="empty-title">${title}</p>${children && html`<p>${children}</p>`}</div>`;
 

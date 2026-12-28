@@ -1,6 +1,6 @@
 import { html, useEffect, useMemo, useRef, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
-import { priceOf, stockOf } from '../engine/state.js';
+import { forSale, priceOf, stockOf } from '../engine/state.js';
 import { Bill } from './bill.js';
 import { Chooser, SizeButtons, ColourPick, useChoice } from './chooser.js';
 import { cx, Empty, Icon, Ks, many, Photo, Rolling, useScanner, variantName } from './parts.js';
@@ -50,9 +50,10 @@ export function Sell() {
   const products = search(shop, text, group);
   const groups = [...new Set(Object.values(shop.products).map((p) => p.group))];
   const pieces = cart.lines.reduce((n, l) => n + l.qty, 0);
+  const due = rules.dueOf(shop, cart);
 
   function scan(code) {
-    const variant = Object.values(shop.variants).find((v) => v.code === code && v.active);
+    const variant = Object.values(shop.variants).find((v) => v.code === code && forSale(shop, v.id));
     if (!variant) return say(`No item has the barcode ${code}.`, 'bad');
     add(variant);
     setText('');
@@ -96,7 +97,7 @@ export function Sell() {
       ${pieces > 0 || cart.back ? html`
         <button class="bill-bar" onClick=${() => setBillOpen(true)}>
           <span>${many(pieces, 'piece')}</span>
-          <b><${Rolling} of=${rules.priceCart(shop, cart).total} /></b>
+          <b>${due < 0 && 'Back '}<${Rolling} of=${Math.abs(due)} /></b>
           <span>See the bill</span>
         </button>` : null}
       ${open && html`<${Chooser} product=${open} variants=${variantsOf(shop, open)} onAdd=${add}
@@ -170,7 +171,7 @@ function Stage({ product, variants }) {
   </div>`;
 }
 
-// The outlet counter: type two letters, use the arrows, press Enter. The list is every size, not every product.
+// The outlet counter: type two letters, use the arrows, press Shift and Enter. The list is every size, not every product.
 function FastList({ products }) {
   const { shop } = useShop();
   const add = useAdd();

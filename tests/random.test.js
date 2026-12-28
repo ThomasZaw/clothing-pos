@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { fromBackup, toBackup } from '../engine/log.js';
 import { sum } from '../engine/money.js';
 import { byDay, daysBack, owned, profit } from '../engine/reports.js';
-import { apply, balance, rebuild, stockOf } from '../engine/state.js';
+import { apply, balance, rebuild, stockOf, openDay } from '../engine/state.js';
 import * as rules from '../engine/rules.js';
 import { SHOPS } from '../shops/index.js';
 import { sampleRecords } from '../shops/sample.js';
@@ -56,14 +56,18 @@ test('5,000 random actions cannot break the books', () => {
     () => rules.aside(shop, 'thida', { customer: 'c2', lines: [one()], payments: [{ way: 'cash', amount: 1000 }] }),
     () => rules.asideCollect(shop, 'thida', { aside: pick(Object.keys(shop.asides)), payments: pay().slice(1) }),
     () => rules.asideCancel(shop, 'thida', { aside: pick(Object.keys(shop.asides)), fee: upTo(800) }),
-    () => rules.count(shop, 'thida', { place: 'shop', lines: [{ variant: pick(variants), expected: upTo(6), counted: upTo(6) }] }),
+    () => {
+      const variant = pick(variants);
+      const lastCount = shop.lastCount[`shop ${variant}`];
+      return rules.count(shop, 'thida', { place: 'shop', lines: [{ variant, expected: upTo(6), counted: upTo(6), lastCount }] });
+    },
     () => rules.damage(shop, 'thida', { variant: pick(variants), place: 'store', qty: 1, note: 'Torn' }),
     () => rules.move(shop, 'thida', { lines: [{ variant: pick(variants), qty: 1 }], from: 'store', to: 'shop' }),
     () => rules.order(shop, 'thida', { supplier: 'inle', lines: [{ variant: pick(variants), qty: 5, cost: upTo(9000) }] }),
     () => rules.receive(shop, 'thida', { order: pick(Object.keys(shop.orders)), lines: [{ index: 0, qty: 1 + upTo(5) }], place: 'store', freight: upTo(3000) }),
-    () => rules.sendBack(shop, 'thida', { order: pick(Object.keys(shop.orders)), variant: pick(variants), place: pick(['bad', 'store']), qty: 1, credit: upTo(5000) }),
+    () => rules.sendBack(shop, 'thida', { order: pick(Object.keys(shop.orders)), index: 0, place: pick(['bad', 'store']), qty: 1, credit: upTo(5000) }),
     () => rules.paySupplier(shop, 'thida', { order: pick(Object.keys(shop.orders)), amount: 1 + upTo(20000), from: 'bank' }),
-    () => rules.close(shop, 'thida', { counted: upTo(900000), note: 'x' }),
+    () => rules.close(shop, 'thida', { day: openDay(shop)?.id, counted: upTo(900000), note: 'x' }),
     () => rules.open(shop),
   ];
   let done = 0;
@@ -92,6 +96,16 @@ test('a backup comes back exactly, and a broken one is refused', () => {
   const broken = structuredClone(records);
   broken.find((r) => r.type === 'sale').entries[0].amount += 1;
   assert.throws(() => fromBackup(toBackup(broken)), /damaged/);
+
+  const change = (work) => {
+    const copy = structuredClone(records);
+    work(copy);
+    return () => fromBackup(toBackup(copy));
+  };
+  const nobody = (list) => list.filter((r) => r.type === 'staff').forEach((r) => (r.data.active = false));
+  assert.throws(change(nobody), /damaged/, 'a shop where nobody can sign in');
+  assert.throws(change((list) => list.push(list[9])), /damaged/, 'the same record twice');
+  assert.throws(change((list) => (list[9].type = 'magic')), /damaged/, 'a record nobody knows');
 });
 
 test('barcodes follow Code 128', () => {

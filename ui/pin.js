@@ -28,7 +28,7 @@ export function PinPad({ people, onDone }) {
     const type = ({ key }) => (/^\d$/.test(key) ? add(key) : key === 'Backspace' && remove());
     addEventListener('keydown', type);
     return () => removeEventListener('keydown', type);
-  }, []);
+  });
 
   return html`<div class="pinpad">
     <div class=${cx('pin-dots', wrong && 'wrong')} aria-hidden="true">

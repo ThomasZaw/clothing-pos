@@ -1,7 +1,8 @@
 import { sum } from './money.js';
 
 // Every movement of money goes from one account to another.
-// Plus means "into" (debit), minus means "out of" (credit), so one record always adds up to zero.
+// Plus is debit, minus is credit, so one record always adds up to zero.
+// What we have and what we spend grows with plus. What we owe and what we earn grows with minus.
 export const ACCOUNTS = {
   cash: { name: 'Cash drawer', kind: 'asset' },
   kbz: { name: 'KBZPay', kind: 'asset' },

@@ -1,4 +1,4 @@
-import { Component, html, render, useEffect, useState } from '../vendor/preact-htm.js';
+import { Component, html, render, useEffect } from '../vendor/preact-htm.js';
 import { openShop } from '../engine/log.js';
 import { SHOPS } from '../shops/index.js';
 import { sampleRecords } from '../shops/sample.js';
@@ -10,7 +10,7 @@ import { Sales } from './sales.js';
 import { Sell } from './sell.js';
 import { Setup } from './setup.js';
 import { Stock } from './stock.js';
-import { ShopProvider, useShop } from './store.js';
+import { ShopProvider, startOver, useShop } from './store.js';
 
 const PAGES = {
   sell: ['Sell', Sell],
@@ -64,7 +64,7 @@ function App() {
     };
   }, []);
 
-  if (!me) return html`<${Lock} />`;
+  if (!shop.staff[me]?.active) return html`<${Lock} />`;
   return html`<div class="app">
     <nav class="menu" aria-label="Main">
       <p class="mark" aria-hidden="true">${name}</p>
@@ -93,7 +93,7 @@ async function start() {
   const wanted = new URLSearchParams(location.search).get('shop');
   const name = SHOPS[wanted] ? wanted : 'hnin-lane';
   try {
-    const log = await openShop(`zx-pos-${name}`);
+    const log = await openShop(`zx-pos-${name}`, () => startOver(name));
     if (log.isEmpty()) await log.replaceWith(sampleRecords(SHOPS[name]));
     // Ask the browser not to clean up our records when the disk is full.
     navigator.storage?.persist?.();

@@ -101,7 +101,8 @@ function Order({ order, onClose }) {
         <${Photo} of=${shop.variants[line.variant].photo} />
         <span>${shop.products[shop.variants[line.variant].product].name}<small>${variantName(shop.variants[line.variant])}</small></span>
         <span class="quiet">${line.got} arrived</span><b class="number">${format(line.got * line.cost)}</b></li>`)}</ul>`}
-    ${order.owed > 0 && html`<${PayOrder} key=${order.owed} order=${order} />`}
+    ${order.owed > 0 && html`<${PayOrder} order=${order} />`}
+    ${order.lines.some((l) => l.got > l.sent) && html`<${SendBack} order=${order} />`}
   <//>`;
 }
 
@@ -111,9 +112,12 @@ function Receive({ order }) {
   const [got, setGot] = useState(order.lines.map((l) => l.qty - l.got));
   const [place, setPlace] = useState('store');
   const [freight, setFreight] = useState(0);
-  async function save(last) {
+  const finish = async () => {
+    if (await act(rules.receive, { order: order.id, lines: [], place, last: true }, id)) say('Order finished.');
+  };
+  async function save() {
     const lines = got.map((qty, index) => ({ index, qty }));
-    if (!(await act(rules.receive, { order: order.id, lines, place, freight, last }, id))) return;
+    if (!(await act(rules.receive, { order: order.id, lines, place, freight }, id))) return;
     say(`${many(sum(got), 'piece')} added to the ${place === 'store' ? 'storeroom' : 'shop'}.`);
     setGot(shop.orders[order.id].lines.map((l) => l.qty - l.got));
     setFreight(0);
@@ -132,8 +136,8 @@ function Receive({ order }) {
         options=${[['store', 'Storeroom'], ['shop', 'Shop floor']]} /></div>
     </div>
     <div class="row end">
-      <button class="plain" onClick=${() => save(true)}>The rest is not coming</button>
-      <button class="main" onClick=${() => save(false)}>Add to stock</button>
+      <button class="plain" onClick=${finish}>Nothing more is coming</button>
+      <button class="main" onClick=${save}>Add to stock</button>
     </div>`;
 }
 
@@ -141,15 +145,54 @@ function PayOrder({ order }) {
   const { act, say } = useShop();
   const [amount, setAmount] = useState(order.owed);
   const [from, setFrom] = useState('bank');
-  const [id] = useState(crypto.randomUUID());
+  const [id, setId] = useState(crypto.randomUUID());
   const pay = async (event) => {
     event.preventDefault();
-    if (await act(rules.paySupplier, { order: order.id, amount, from }, id)) say('Payment saved.');
+    if (!(await act(rules.paySupplier, { order: order.id, amount, from }, id))) return;
+    say('Payment saved.');
+    // The field is empty again, so a second tap cannot pay the rest by accident.
+    setAmount(0);
+    setId(crypto.randomUUID());
   };
   return html`<form class="stack pay-order" onSubmit=${pay}>
     <h3>We owe <${Ks} of=${order.owed} /></h3>
     <div class="two"><${Money} label="Pay" value=${amount} onInput=${setAmount} />
       <${Select} label="From" value=${from} onChange=${setFrom} options=${['bank', 'kbz', 'wave', 'cash'].map((w) => [w, WAYS[w]])} /></div>
-    <div class="row end"><button class="second">Save payment</button></div>
+    <div class="row end"><button class="second" disabled=${!amount}>Save payment</button></div>
+  </form>`;
+}
+
+function SendBack({ order }) {
+  const { shop, act, say } = useShop();
+  const lines = order.lines.map((line, index) => ({ ...line, index })).filter((l) => l.got > l.sent);
+  const [open, setOpen] = useState(false);
+  const [index, setIndex] = useState(lines[0].index);
+  const [place, setPlace] = useState('bad');
+  const [qty, setQty] = useState(1);
+  const [credit, setCredit] = useState(null);
+  const [refundTo, setRefundTo] = useState('cash');
+  const [id] = useState(crypto.randomUUID());
+  const line = order.lines[index];
+  const worth = credit ?? line.cost * qty;
+  const have = stockOf(shop, line.variant);
+  const nameOf = (variant) => `${shop.products[shop.variants[variant].product].name}, ${variantName(shop.variants[variant])}`;
+  const save = async (event) => {
+    event.preventDefault();
+    if (!(await act(rules.sendBack, { order: order.id, index, place, qty, credit: worth, refundTo }, id))) return;
+    say('Sent back. The debt and the stock are corrected.');
+    setOpen(false);
+  };
+  if (!open) return html`<div class="row"><button class="plain" onClick=${() => setOpen(true)}>Send pieces back to the supplier</button></div>`;
+  return html`<form class="stack pay-order" onSubmit=${save}>
+    <h3>Send back</h3>
+    <${Select} label="Which piece" value=${String(index)} onChange=${(i) => setIndex(Number(i))} options=${lines.map((l) => [String(l.index), nameOf(l.variant)])} />
+    <${Pick} small label="From" value=${place} onPick=${setPlace}
+      options=${[['bad', `Damaged, ${have.bad}`], ['store', `Storeroom, ${have.store}`], ['shop', `Shop floor, ${have.shop}`]]} />
+    <div class="two"><div class="field"><span>Pieces</span><${Stepper} value=${qty} min=${1} max=${line.got - line.sent} onChange=${setQty} label="Pieces" /></div>
+      <${Money} label="They give us back" value=${worth} onInput=${setCredit} /></div>
+    ${worth > order.owed && html`<${Select} label=${`We already paid. ${format(worth - order.owed)} Ks comes back into`} value=${refundTo} onChange=${setRefundTo}
+      options=${['cash', 'kbz', 'wave', 'bank'].map((w) => [w, WAYS[w]])} />`}
+    <div class="row end"><button type="button" class="plain" onClick=${() => setOpen(false)}>Not now</button>
+      <button class="second" disabled=${have[place] < qty}>${have[place] < qty ? 'None there' : 'Send back'}</button></div>
   </form>`;
 }

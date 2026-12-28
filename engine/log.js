@@ -1,4 +1,5 @@
 import { checkBalance } from './ledger.js';
+import { NotAllowed } from './rules.js';
 import { apply, emptyShop, rebuild } from './state.js';
 
 // Keeps the records in the browser (IndexedDB) and gives the screen a shop that is always up to date.
@@ -24,12 +25,14 @@ function openDatabase(name) {
   return wait(request);
 }
 
-export async function openShop(name) {
+// onReset runs when another tab replaced everything, for example with a backup.
+export async function openShop(name, onReset) {
   const db = await openDatabase(name);
   const tabs = new BroadcastChannel(name);
   const listeners = new Set();
   let shop = emptyShop();
   let lastKey = 0;
+  const saved = new Map();
 
   // Reads only what is new, for example a sale made in another tab.
   async function catchUp() {
@@ -44,7 +47,7 @@ export async function openShop(name) {
   const oneAtATime = (work) => navigator.locks.request(name, work);
 
   async function write(records, clear = false) {
-    // "strict" means the browser waits for the disk, so a power cut cannot lose a paid sale.
+    // "strict" asks the browser to wait for the disk before it says the sale is saved.
     const transaction = db.transaction('records', 'readwrite', { durability: 'strict' });
     const store = transaction.objectStore('records');
     if (clear) store.clear();
@@ -52,7 +55,7 @@ export async function openShop(name) {
     await finished(transaction);
   }
 
-  tabs.onmessage = ({ data }) => (data === 'reset' ? location.reload() : catchUp());
+  tabs.onmessage = ({ data }) => (data === 'reset' ? onReset() : catchUp());
   await catchUp();
 
   return {
@@ -68,13 +71,20 @@ export async function openShop(name) {
 
     // Checks the rule against the newest shop, saves the record, then shows it.
     // The id is made when the form opens, so tapping twice saves once.
+    // The same id with a different form is not a double tap, so nobody may think it was saved.
     run: (rule, by, input, id = crypto.randomUUID()) =>
       oneAtATime(async () => {
         await catchUp();
-        if (shop.seen.has(id)) return id;
+        const form = JSON.stringify(input);
+        if (shop.seen.has(id)) {
+          if (saved.get(id) === form) return id;
+          throw new NotAllowed('This was already saved in another window. Close it and look again.');
+        }
+        if (by && !shop.staff[by]?.active) throw new NotAllowed('This person cannot sign in any more.');
         const record = { id, at: Date.now(), by, ...rule(shop, by, input) };
         checkBalance(record);
         await write([record]);
+        saved.set(id, form);
         await catchUp();
         tabs.postMessage('new');
         return id;
@@ -111,7 +121,8 @@ export function fromBackup(text) {
   if (file.version !== 1) throw new Error('This backup is from a newer version.');
   try {
     const shop = rebuild(file.records);
-    if (!shop.settings.name || !Object.keys(shop.staff).length) throw new Error();
+    const hasOwner = Object.values(shop.staff).some((s) => s.active && s.role === 'owner');
+    if (!shop.settings.name || !hasOwner || shop.seen.size !== file.records.length) throw new Error();
   } catch {
     throw new Error('This backup is damaged. Nothing was changed.');
   }

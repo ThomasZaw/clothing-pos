@@ -14,7 +14,7 @@ export function useChoice(variants) {
     .filter((v) => v.colour === colour.colour)
     .map((variant) => {
       const { shop: floor, store } = stockOf(shop, variant.id);
-      return { variant, floor: Math.max(0, floor - inCart(variant.id)), store, left: floor + store - inCart(variant.id) };
+      return { variant, floor: Math.max(0, floor - inCart(variant.id)), left: floor + store - inCart(variant.id) };
     });
   return { colours, colour, setColour: (c) => setName(c.colour), sizes };
 }
@@ -27,9 +27,9 @@ export function ColourPick({ colours, value, onPick }) {
   </div>`;
 }
 
-const howMany = ({ floor, store, left }) => {
+const howMany = ({ floor, left }) => {
   if (left <= 0) return 'None left';
-  return floor > 0 ? `${floor} here` : `${store} in storeroom`;
+  return floor > 0 ? `${floor} here` : `${left} in storeroom`;
 };
 
 export function SizeButtons({ sizes, onPick }) {

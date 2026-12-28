@@ -92,7 +92,8 @@ export function sampleRecords(shopInfo, now = Date.now()) {
     const shelf = onFloor();
     if (!shelf.length) return;
     const chosen = new Map();
-    for (let i = 0; i < 1 + upTo(3); i += 1) {
+    const howMany = pick([1, 1, 2, 2, 3]);
+    while (chosen.size < Math.min(howMany, shelf.length)) {
       // Choosing the lower of two numbers makes some items more popular, as in a real shop.
       const variant = shelf[Math.min(upTo(shelf.length), upTo(shelf.length))];
       chosen.set(variant.id, { variant: variant.id, qty: 1 });
@@ -118,7 +119,7 @@ export function sampleRecords(shopInfo, now = Date.now()) {
     if (!other || stockOf(shop, other.id).free < 1) return;
     const lines = [{ variant: other.id, qty: 1 }];
     const cart = { back, lines, customer: old.customer, approvedBy: 'min-khant' };
-    const due = rules.priceCart(shop, cart).total - rules.returnValue(old, back.lines)[0].total;
+    const due = rules.priceCart(shop, cart).total - rules.returnValue(old, back.lines)[0].credit;
     if (due) cart.payments = [{ way: 'cash', given: Math.max(0, Math.ceil(due / 1000) * 1000) }];
     run(rules.sale, 'min-khant', cart, at);
   }
@@ -157,7 +158,7 @@ export function sampleRecords(shopInfo, now = Date.now()) {
     const wrong = next() < 0.08 ? -pick([500, 1000, 2000]) : 0;
     const toBank = Math.max(0, Math.floor((cash - 200000) / 10000) * 10000);
     const note = wrong ? 'Gave too much change' : '';
-    run(rules.close, 'min-khant', { counted: cash + wrong, toBank, note }, at);
+    run(rules.close, 'min-khant', { day: openDay(shop).id, counted: cash + wrong, toBank, note }, at);
     const wallet = balance(shop, 'kbz') - 500000;
     if (wallet > 500000) run(rules.transfer, 'thida', { from: 'kbz', to: 'bank', amount: wallet }, at + 60000);
   }

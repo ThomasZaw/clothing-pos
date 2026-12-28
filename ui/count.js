@@ -2,7 +2,7 @@ import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { sum } from '../engine/money.js';
 import { stockOf } from '../engine/state.js';
-import { cx, Empty, Ks, many, Photo, Pick, Stepper, Text, useScanner, variantName } from './parts.js';
+import { cx, Empty, Ks, many, Money, Photo, Pick, Stepper, Text, useScanner, variantName } from './parts.js';
 import { useShop } from './store.js';
 
 // Count one group at a time. The person counting does not see our number until the end,
@@ -15,13 +15,25 @@ export function Count() {
   const [counted, setCounted] = useState({});
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState('');
+  const [costs, setCosts] = useState({});
   const [asZero, setAsZero] = useState(false);
   const [id, setId] = useState(crypto.randomUUID());
   const variants = Object.values(shop.variants).filter((v) => v.active && shop.products[v.product].group === group);
 
-  // I remember what the system said when this piece was counted, so later sales are not called a loss.
-  const set = (variant, n) =>
-    setCounted((old) => ({ ...old, [variant.id]: { counted: n, expected: stockOf(shop, variant.id)[place] } }));
+  const now = (variant) => ({
+    expected: stockOf(shop, variant.id)[place],
+    lastCount: shop.lastCount[`${place} ${variant.id}`],
+    moves: shop.stock[variant.id]?.moves.length,
+  });
+  // I remember what the system said at the first piece, so later sales are not called a loss.
+  // If somebody sells this size while I am still counting it, nobody can know which one it was.
+  const set = (variant, n) => {
+    const first = counted[variant.id] ?? now(variant);
+    if (first.moves === now(variant).moves) return setCounted({ ...counted, [variant.id]: { ...first, counted: n } });
+    const { [variant.id]: _, ...rest } = counted;
+    setCounted(rest);
+    say(`${variantName(variant)} moved while you counted. Count that size again from the start.`, 'bad');
+  };
   const restart = (change) => {
     setCounted({});
     setAsZero(false);
@@ -38,14 +50,17 @@ export function Count() {
   const skipped = variants.filter((v) => !counted[v.id]);
   // Forgetting a shelf must not wipe its stock, so skipped sizes only count as 0 when someone says so.
   const lines = variants.filter((v) => asZero || counted[v.id]).map((variant) => {
-    const line = counted[variant.id] ?? { counted: 0, expected: stockOf(shop, variant.id)[place] };
+    const line = counted[variant.id] ?? { counted: 0, ...now(variant) };
     const difference = line.counted - line.expected;
-    return { variant, ...line, difference, value: difference * rules.averageCost(shop, variant.id) };
+    const isNew = difference > 0 && !rules.knowsCost(shop, variant.id);
+    const value = rules.countValue(shop, variant.id, difference, costs[variant.product]);
+    return { variant, ...line, difference, isNew, value, ...(isNew && { cost: costs[variant.product] }) };
   });
   const wrong = lines.filter((l) => l.difference);
+  const newItems = [...new Set(lines.filter((l) => l.isNew).map((l) => l.variant.product))];
 
   async function save() {
-    const input = { place, note, lines: lines.map((l) => ({ variant: l.variant.id, counted: l.counted, expected: l.expected })) };
+    const input = { place, note, lines: lines.map(({ variant, counted: n, expected, lastCount, cost }) => ({ variant: variant.id, counted: n, expected, lastCount, cost })) };
     if (!(await act(rules.count, input, id))) return;
     say('Count saved. The stock is correct now.');
     restart(() => setNote(''));
@@ -61,10 +76,12 @@ export function Count() {
         <span>${shop.products[l.variant.product].name}<small>${variantName(l.variant)}</small></span>
         <span class="quiet">${l.expected} in the system, ${l.counted} counted</span>
         <b class=${cx('number', l.difference < 0 && 'alert')}>${l.difference > 0 ? '+' : ''}${l.difference}</b></li>`)}</ul>
+      ${newItems.map((id) => html`<${Money} label=${`${shop.products[id].name} is new. What did one cost you?`} value=${costs[id]}
+        onInput=${(cost) => setCosts({ ...costs, [id]: cost })} hint="Without it, the profit would be wrong." />`)}
       ${wrong.length > 0 && html`<p class="bill-total"><span>Difference at cost</span><b><${Ks} of=${sum(wrong, (l) => l.value)} /></b></p>
         <${Text} label="Note" value=${note} onInput=${setNote} hint="For example: two found behind the shelf." />`}
       <div class="row end"><button class="plain" onClick=${() => setChecking(false)}>Count again</button>
-        <button class="main" onClick=${save}>Save the count</button></div>
+        <button class="main" disabled=${newItems.some((id) => !costs[id])} onClick=${save}>Save the count</button></div>
     </div>`;
   }
   return html`

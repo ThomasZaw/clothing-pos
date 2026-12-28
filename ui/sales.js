@@ -16,6 +16,8 @@ export function Sales() {
   const about = (s) => `${s.no} ${shop.customers[s.customer]?.name ?? ''} ${shop.customers[s.customer]?.phone ?? ''} ${s.due}`;
   const found = needle ? all.filter((s) => about(s).toLowerCase().includes(needle)) : all;
   const sale = shop.sales.get(openId);
+  const totals = new Map();
+  for (const s of found) totals.set(startOfDay(s.at), (totals.get(startOfDay(s.at)) ?? 0) + s.due);
   const days = Map.groupBy(found.slice(0, limit), (s) => startOfDay(s.at));
 
   useScanner((code) => {
@@ -30,7 +32,7 @@ export function Sales() {
       <div class="tools"><div class="find"><${Icon} name="search" />
         <input value=${text} onInput=${(e) => setText(e.target.value)} placeholder="Number, name, phone or amount" aria-label="Find a receipt" /></div></div>
       ${[...days].map(([day, sales]) => html`<div key=${day}>
-        <h3 class="day"><span>${dayName(day)}</span><span>${format(sum(sales, (s) => s.due))}</span></h3>
+        <h3 class="day"><span>${dayName(day)}</span><span>${format(totals.get(day))}</span></h3>
         <ul class="list">${sales.map((s) => html`<li key=${s.id}>
           <button class="list-row" aria-pressed=${s.id === openId} onClick=${() => setOpen(s.id)}>
             <span>${shop.customers[s.customer]?.name ?? s.no}<small>${clock(s.at)}, ${what(s)}</small></span>
@@ -58,8 +60,9 @@ function SaleDetail({ sale, onBack }) {
   const [choosing, setChoosing] = useState(false);
   const [lines, setLines] = useState(sale.lines.map((_, index) => ({ index, qty: 0, damaged: false })));
   const [reason, setReason] = useState('Wrong size');
-  const chosen = lines.filter((l) => l.qty);
-  const credit = sum(returnValue(sale, chosen), (l) => l.total);
+  // The same piece may have come back at another till while this page was open.
+  const chosen = lines.filter((l) => l.qty && l.qty <= sale.lines[l.index].qty - sale.lines[l.index].gone);
+  const credit = sum(returnValue(sale, chosen), (l) => l.credit);
   const canReturn = sale.lines.some((l) => l.gone < l.qty);
   const change = (index, changes) => setLines(lines.map((l) => (l.index === index ? { ...l, ...changes } : l)));
 

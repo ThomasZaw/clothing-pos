@@ -13,7 +13,7 @@ export function Bill({ open, onClose, onPay }) {
   const [sheet, setSheet] = useState(null);
   const priced = rules.priceCart(shop, cart);
   const back = cart.back && rules.returnValue(shop.sales.get(cart.back.sale), cart.back.lines);
-  const credit = back ? back.reduce((n, l) => n + l.total, 0) : 0;
+  const credit = back ? back.reduce((n, l) => n + l.credit, 0) : 0;
   const due = priced.total - credit;
   const held = Object.values(shop.held);
   const isEmpty = !cart.lines.length && !back;
@@ -25,19 +25,21 @@ export function Bill({ open, onClose, onPay }) {
       lines: old.lines.map((l) => (l.variant === variant ? { ...l, ...changes } : l)).filter((l) => l.qty > 0),
     }));
 
-  function remove(line) {
-    const before = cart;
-    change(line.variant, { qty: 0 });
+  function remove({ variant, qty, off }) {
+    change(variant, { qty: 0 });
     setEditing(null);
-    say('Removed.', 'good', () => setCart(before));
+    // Undo brings back this one line, not the whole old bill. Something new may be on it by then.
+    say('Removed.', 'good', () => setCart((now) => ({
+      ...now, lines: [...now.lines.filter((l) => l.variant !== variant), { variant, qty, off }],
+    })));
   }
   function clear() {
     const before = cart;
     setCart(newCart());
-    say('Bill cleared.', 'good', () => setCart(before));
+    say('Bill cleared.', 'good', () => setCart((now) => (now.lines.length ? now : before)));
   }
   async function hold() {
-    if (await act(rules.hold, { cart, pieces: cart.lines.length, total: due })) setCart(newCart());
+    if (await act(rules.hold, { cart, pieces: cart.lines.reduce((n, l) => n + l.qty, 0), total: due })) setCart(newCart());
   }
   async function takeBack(item) {
     if (await act(rules.unhold, { id: item.id })) setCart({ ...item.cart, id: crypto.randomUUID() });
@@ -67,12 +69,13 @@ export function Bill({ open, onClose, onPay }) {
       </header>
 
       <div class="bill-lines">
+        ${cart.lostBack && html`<p class="notice">The return on this bill was already done, so it is not here any more.</p>`}
         ${isEmpty && html`<${Empty} title="Ready for the next customer">Tap a piece, or scan its tag.<//>`}
         ${back?.map((line) => html`<div class="bill-line back" key=${`back-${line.index}`}>
           <${Photo} of=${shop.variants[line.variant].photo} />
           <span class="bill-name">${shop.products[shop.variants[line.variant].product].name}
             <small>${line.qty > 1 ? `${line.qty} coming back` : 'Coming back'}</small></span>
-          <span class="number">${format(-line.total)}</span>
+          <span class="number">${format(-line.credit)}</span>
         </div>`)}
         ${priced.lines.map((line) => {
           const variant = shop.variants[line.variant];

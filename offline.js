@@ -1,16 +1,22 @@
 // Keeps a copy of the app, so the shop can open when the internet is down.
 // The newest file wins when there is internet. The copy is only used when there is not.
-const CACHE = 'zx-pos-1';
+const CACHE = 'zx-pos-2';
 
-self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (event) => event.waitUntil(keepAll()));
+// The new copy must be complete before the old one goes away.
+self.addEventListener('install', (event) => event.waitUntil(keepAll()));
+self.addEventListener('activate', (event) => event.waitUntil(dropOld()));
 
 async function keepAll() {
-  for (const key of await caches.keys()) if (key.startsWith('zx-pos-') && key !== CACHE) await caches.delete(key);
-  await clients.claim();
-  const cache = await caches.open(CACHE);
   const files = await (await fetch('files.json')).json();
+  const cache = await caches.open(CACHE);
   await cache.addAll(files);
+  await self.skipWaiting();
+}
+
+async function dropOld() {
+  const old = (await caches.keys()).filter((key) => key.startsWith('zx-pos-') && key !== CACHE);
+  await Promise.all(old.map((key) => caches.delete(key)));
+  await clients.claim();
 }
 
 self.addEventListener('fetch', (event) => {
@@ -21,11 +27,13 @@ self.addEventListener('fetch', (event) => {
 
 async function newest(request) {
   const cache = await caches.open(CACHE);
+  const copy = () => cache.match(request, { ignoreSearch: true });
   try {
     const answer = await fetch(request);
-    if (answer.ok) cache.put(request, answer.clone());
+    if (!answer.ok) return (await copy()) ?? answer;
+    cache.put(request, answer.clone());
     return answer;
   } catch {
-    return (await cache.match(request, { ignoreSearch: true })) ?? Response.error();
+    return (await copy()) ?? Response.error();
   }
 }
