@@ -4,6 +4,7 @@
   "till.html",
   "icon.svg",
   "engine/barcode.js",
+  "engine/check.js",
   "engine/ledger.js",
   "engine/log.js",
   "engine/money.js",

@@ -253,9 +253,12 @@ dialog { color: inherit; border: 0; padding: 0; }
   .sheet.wide { width: 100vw; }
   .sheet-in { padding: 12px 18px 22px; }
   .list-row { gap: 12px; }
+  .compare > .quiet { flex: 0 0 106px; }
+  .compare > b { min-width: 36px; }
   .pick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .pick button { flex: none; padding: 0 12px; }
   .places { grid-template-columns: 1fr 1fr; }
+  .places > :last-child:nth-child(odd) { grid-column: 1 / -1; }
   .places dd { font-size: 19px; }
   .matrix th, .matrix td { padding: 3px; }
   .matrix tbody th { min-width: 0; font-size: 14px; gap: 6px; }

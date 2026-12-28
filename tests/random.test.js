@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { rehearse } from '../engine/check.js';
 import { fromBackup, toBackup } from '../engine/log.js';
 import { sum } from '../engine/money.js';
 import { byDay, daysBack, owned, profit } from '../engine/reports.js';
@@ -79,7 +80,10 @@ test('5,000 random actions cannot break the books', () => {
       if (error instanceof rules.NotAllowed) continue;
       throw error;
     }
-    apply(shop, { id: `x${i}`, at: Date.now(), by: 'thida', ...record });
+    const whole = { id: `x${i}`, at: Date.now(), by: 'thida', ...record };
+    // What the rules allow must also pass the check before saving, or a real sale would be refused.
+    rehearse(shop, whole);
+    apply(shop, whole);
     done += 1;
     if (done % 50 === 0) mustBeTrue(shop);
   }

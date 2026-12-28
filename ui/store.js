@@ -6,10 +6,10 @@ import { PinPad } from './pin.js';
 
 const Shop = createContext();
 export const useShop = () => useContext(Shop);
-export const newCart = () => ({ id: crypto.randomUUID(), lines: [], customer: null, off: null, back: null });
+export const newCart = () => ({ id: crypto.randomUUID(), lines: [], customer: null, off: null, back: null, parts: [], claim: null });
 
 // These rules can go on after a manager types a PIN.
-const CAN_APPROVE = [rules.sale, rules.aside, rules.asideCancel, rules.product, rules.close];
+const CAN_APPROVE = [rules.sale, rules.aside, rules.asideCancel, rules.product, rules.customer, rules.close];
 
 // Each window has its own open bill, so two people never pay for the same one.
 const cartKey = (name) => `${name}-bill`;
@@ -31,6 +31,8 @@ export function startOver(name) {
 // A bill can wait here for hours. Meanwhile an item may be hidden, or its return finished in another tab.
 function stillValid(shop, cart) {
   if (shop.seen.has(cart.id)) return newCart();
+  // The till stopped before this bill left the hold list, so it is still waiting there.
+  if (cart.claim && !shop.seen.has(cart.claim)) return newCart();
   const lines = cart.lines.filter((line) => forSale(shop, line.variant));
   const customer = shop.customers[cart.customer] ? cart.customer : null;
   let back = cart.back;
@@ -65,6 +67,8 @@ export function ShopProvider({ log, name, children }) {
 
   const say = (text, kind = 'good', undo) => setMessage({ text, kind, undo });
   const ask = (details) => new Promise((answer) => setQuestion({ ...details, answer }));
+  // For things that no button can undo.
+  const sure = (title, text, yes) => ask({ kind: 'sure', title, text, yes });
 
   function setCart(change) {
     keepCart((old) => {
@@ -110,7 +114,7 @@ export function ShopProvider({ log, name, children }) {
   }
 
   const allowed = (action) => rules.can(log.shop, me, action);
-  const value = { log, shop: log.shop, name, me, setMe, page, go, cart, setCart, act, say, allowed };
+  const value = { log, shop: log.shop, name, me, setMe, page, go, cart, setCart, act, say, sure, allowed };
   const finish = (answer) => {
     question.answer(answer);
     setQuestion(null);
@@ -121,6 +125,13 @@ export function ShopProvider({ log, name, children }) {
     ${question?.kind === 'pin' && html`<${Sheet} title="Manager PIN" onClose=${() => finish(null)}>
       <p class="quiet">${question.text}</p>
       <${PinPad} people=${Object.values(log.shop.staff).filter((s) => s.role !== 'cashier')} onDone=${finish} />
+    <//>`}
+    ${question?.kind === 'sure' && html`<${Sheet} title=${question.title} onClose=${() => finish(false)}>
+      <p>${question.text}</p>
+      <div class="row end">
+        <button class="plain" onClick=${() => finish(false)}>Go back</button>
+        <button class="main" onClick=${() => finish(true)}>${question.yes}</button>
+      </div>
     <//>`}
     ${question?.kind === 'oversell' && html`<${Sheet} title="Is it in your hand?" onClose=${() => finish(false)}>
       <p>${question.text} If you have the piece, I will correct the count and sell it.</p>

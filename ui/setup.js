@@ -1,6 +1,6 @@
 import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
-import { plainDigits } from '../engine/money.js';
+import { format, plainDigits } from '../engine/money.js';
 import { fromBackup, toBackup } from '../engine/log.js';
 import { variantId } from '../engine/state.js';
 import { COLOURS, GARMENTS, photoOf } from '../shops/garments.js';
@@ -171,18 +171,26 @@ function Data() {
     event.target.value = '';
     if (!file) return;
     try {
-      setWaiting({ title: 'Replace everything?', records: fromBackup(await file.text()), text: `Everything here will be replaced with “${file.name}”.` });
+      const records = fromBackup(await file.text());
+      const about = `“${file.name}” is complete. It has ${format(records.length)} records, the last from ${fullDate(records.at(-1).at)}.`;
+      setWaiting({ title: 'Replace everything?', records, text: `${about} Everything here will be replaced with it.` });
     } catch (error) {
       say(error.message, 'bad');
     }
   }
   const sample = () => setWaiting({ title: 'Start again?', records: sampleRecords(SHOPS[name]), text: 'Everything you did here will be replaced with fresh sample data.' });
   async function replace() {
-    await log.replaceWith(waiting.records);
+    try {
+      await log.replaceWith(waiting.records);
+    } catch (error) {
+      console.error(error);
+      setWaiting(null);
+      return say('This could not be opened. Nothing was changed.', 'bad');
+    }
     startOver(name);
   }
   return html`<div class="stack narrow">
-    <p>${shop.seen.size.toLocaleString('en')} records live in this browser, and nowhere else. ${shop.backupAt ? `Last backup made: ${fullDate(shop.backupAt)}.` : 'There is no backup yet.'}</p>
+    <p>${shop.seen.size.toLocaleString('en')} records live in this browser, and nowhere else. ${shop.backupAt ? `Last backup asked for: ${fullDate(shop.backupAt)}. Look in your downloads to be sure the file is there.` : 'There is no backup yet.'}</p>
     <div class="row"><button class="main" onClick=${save}>Save a backup</button>
       <label class="second file">Open a backup<input type="file" accept="application/json" onChange=${read} /></label></div>
     <p class="quiet">Keep the file on another device. It holds customer names and phone numbers, so keep it private.</p>

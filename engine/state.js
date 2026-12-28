@@ -3,6 +3,7 @@ import { checkBalance } from './ledger.js';
 // The shop is a list of records. This file reads the list and works out what is true now.
 
 export const PLACES = { shop: 'Shop floor', store: 'Storeroom', aside: 'Set aside', bad: 'Damaged' };
+export const ROLES = ['cashier', 'manager', 'owner'];
 
 export function emptyShop() {
   return {
@@ -30,7 +31,16 @@ export function emptyShop() {
 export const openDay = (shop) => shop.days.find((day) => !day.closedAt);
 export const forSale = (shop, variant) =>
   Boolean(shop.variants[variant]?.active && shop.products[shop.variants[variant].product].active);
+// Every size we sell, and every hidden size that still has pieces. Hiding a size does not make its stock go away.
+export const stockList = (shop) =>
+  Object.values(shop.variants).filter((v) => v.active || stockOf(shop, v.id).all || stockOf(shop, v.id).bad);
 export const variantId = (product, colour, size) => [product, colour, size].join('/');
+
+// The receipt keeps the name of that day, so a new name in Setup does not change old paper.
+function nameNow(shop, variant) {
+  const { product, colourName, size } = shop.variants[variant];
+  return { name: shop.products[product].name, colourName, size };
+}
 
 const byType = {
   settings: (shop, { data }) => Object.assign(shop.settings, data),
@@ -54,11 +64,14 @@ const byType = {
 
   sale(shop, { id, at, by, data }) {
     const day = openDay(shop)?.id;
-    shop.sales.set(id, { id, at, by, day, ...data, lines: data.lines.map((l) => ({ ...l, gone: 0 })) });
+    const sale = { id, at, by, day, ...data, lines: data.lines.map((l) => ({ ...l, ...nameNow(shop, l.variant), gone: 0 })) };
     if (data.back) {
       const old = shop.sales.get(data.back.sale);
+      const nameThen = ({ name, colourName, size }) => ({ name, colourName, size });
+      sale.back = { ...data.back, lines: data.back.lines.map((l) => ({ ...l, ...nameThen(old.lines[l.index]) })) };
       for (const { index, qty } of data.back.lines) old.lines[index].gone += qty;
     }
+    shop.sales.set(id, sale);
     if (data.aside) shop.asides[data.aside].status = 'collected';
   },
 

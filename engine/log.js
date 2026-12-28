@@ -1,4 +1,4 @@
-import { checkBalance } from './ledger.js';
+import { rehearse, strictRebuild } from './check.js';
 import { NotAllowed } from './rules.js';
 import { apply, emptyShop, rebuild } from './state.js';
 
@@ -31,6 +31,7 @@ export async function openShop(name, onReset) {
   const tabs = new BroadcastChannel(name);
   const listeners = new Set();
   let shop = emptyShop();
+  let firstKey;
   let lastKey = 0;
   const saved = new Map();
 
@@ -38,7 +39,15 @@ export async function openShop(name, onReset) {
   async function catchUp() {
     const store = db.transaction('records').objectStore('records');
     const range = IDBKeyRange.lowerBound(lastKey, true);
-    const [keys, records] = await Promise.all([wait(store.getAllKeys(range)), wait(store.getAll(range))]);
+    const [[first], keys, records] = await Promise.all([
+      wait(store.getAllKeys(null, 1)), wait(store.getAllKeys(range)), wait(store.getAll(range)),
+    ]);
+    // Another window opened a backup. Its records must not mix with the shop I still show.
+    if (firstKey !== undefined && first !== firstKey) {
+      onReset();
+      throw new NotAllowed('This shop was just replaced in another window.');
+    }
+    firstKey = first;
     records.forEach((record) => apply(shop, record));
     lastKey = keys.at(-1) ?? lastKey;
     if (records.length) tell();
@@ -55,7 +64,7 @@ export async function openShop(name, onReset) {
     await finished(transaction);
   }
 
-  tabs.onmessage = ({ data }) => (data === 'reset' ? onReset() : catchUp());
+  tabs.onmessage = ({ data }) => (data === 'reset' ? onReset() : catchUp().catch(console.error));
   await catchUp();
 
   return {
@@ -82,7 +91,13 @@ export async function openShop(name, onReset) {
         }
         if (by && !shop.staff[by]?.active) throw new NotAllowed('This person cannot sign in any more.');
         const record = { id, at: Date.now(), by, ...rule(shop, by, input) };
-        checkBalance(record);
+        try {
+          rehearse(shop, record);
+        } catch (error) {
+          // This is a bug, not a mistake by staff. A record nobody can read would lock the shop.
+          console.error(error);
+          throw new NotAllowed('Something does not add up, so nothing was saved. Load the page again and try once more.');
+        }
         await write([record]);
         saved.set(id, form);
         await catchUp();
@@ -94,12 +109,23 @@ export async function openShop(name, onReset) {
       return wait(db.transaction('records').objectStore('records').getAll());
     },
 
+    // The first records of a new shop. If another window was faster, its shop stays.
+    begin: (records) =>
+      oneAtATime(async () => {
+        await catchUp();
+        if (shop.seen.size) return;
+        await write(records);
+        await catchUp();
+        tabs.postMessage('new');
+      }),
+
     // The new records are built into a full shop first. If anything is wrong, nothing is replaced.
     replaceWith: (records) =>
       oneAtATime(async () => {
         const next = rebuild(records);
         await write(records, true);
         shop = emptyShop();
+        firstKey = undefined;
         lastKey = 0;
         await catchUp();
         tabs.postMessage('reset');
@@ -120,9 +146,10 @@ export function fromBackup(text) {
   if (file?.app !== 'zx-pos' || !Array.isArray(file.records)) throw new Error('This file is not a backup.');
   if (file.version !== 1) throw new Error('This backup is from a newer version.');
   try {
-    const shop = rebuild(file.records);
-    const hasOwner = Object.values(shop.staff).some((s) => s.active && s.role === 'owner');
-    if (!shop.settings.name || !hasOwner || shop.seen.size !== file.records.length) throw new Error();
+    const shop = strictRebuild(file.records);
+    const { name, ways, levels } = shop.settings;
+    const hasOwner = Object.values(shop.staff).some((s) => s.active && s.role === 'owner' && /^\d{4}$/.test(s.pin));
+    if (!name || !ways || !levels || !hasOwner || shop.seen.size !== file.records.length) throw new Error();
   } catch {
     throw new Error('This backup is damaged. Nothing was changed.');
   }

@@ -1,6 +1,6 @@
 // Keeps a copy of the app, so the shop can open when the internet is down.
 // The newest file wins when there is internet. The copy is only used when there is not.
-const CACHE = 'zx-pos-2';
+const CACHE = 'zx-pos-3';
 
 // The new copy must be complete before the old one goes away.
 self.addEventListener('install', (event) => event.waitUntil(keepAll()));
@@ -14,7 +14,7 @@ async function keepAll() {
 }
 
 async function dropOld() {
-  const old = (await caches.keys()).filter((key) => key.startsWith('zx-pos-') && key !== CACHE);
+  const old = (await caches.keys()).filter((key) => /^zx-pos-\d+$/.test(key) && key !== CACHE);
   await Promise.all(old.map((key) => caches.delete(key)));
   await clients.claim();
 }

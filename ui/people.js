@@ -111,7 +111,7 @@ function Customer({ id, onClose }) {
         <button class="second" onClick=${() => setEditing(true)}>Change details</button></div>
       <h3>Bought here</h3>
       <ul class="list">${sales.slice(0, 12).map((s) => html`<li class="list-row flat" key=${s.id}>
-        <span>${s.lines.map((l) => shop.products[shop.variants[l.variant].product].name).join(', ') || 'Return'}
+        <span>${s.lines.map((l) => l.name).join(', ') || 'Return'}
           <small>${fullDate(s.at)}</small></span><b>${format(s.due)}</b></li>`)}</ul>
       ${!sales.length && html`<p class="quiet">Nothing yet.</p>`}`}
   <//>`;
@@ -120,7 +120,8 @@ function Customer({ id, onClose }) {
 function Waiting({ items }) {
   const { shop } = useShop();
   const [open, setOpen] = useState(null);
-  if (!items.length) return html`<${Empty} title="Nothing is waiting">Set a piece aside from the bill on the Sell screen.<//>`;
+  // The last one may be collected now, and its receipt is still open.
+  if (!items.length && !open) return html`<${Empty} title="Nothing is waiting">Set a piece aside from the bill on the Sell screen.<//>`;
   return html`<ul class="list">
     ${items.map((item) => {
       const variant = shop.variants[item.lines[0].variant];
@@ -133,7 +134,7 @@ function Waiting({ items }) {
       </button></li>`;
     })}
   </ul>
-  ${open && html`<${AsideSheet} item=${open} onClose=${() => setOpen(null)} />`}`;
+  ${open && html`<${AsideSheet} key=${`${open.id} ${open.paid}`} item=${open} onClose=${() => setOpen(null)} />`}`;
 }
 
 function AsideSheet({ item, onClose }) {
@@ -151,7 +152,7 @@ function AsideSheet({ item, onClose }) {
     event.preventDefault();
     const all = amount >= left;
     const rule = all ? rules.asideCollect : rules.asidePay;
-    if (!(await act(rule, { aside: item.id, payments: left ? [{ way, amount, given: amount }] : [] }, id))) return;
+    if (!(await act(rule, { aside: item.id, payments: left ? [{ way, amount, given: amount }] : [], shown: left }, id))) return;
     if (all) return setSaleId(id);
     say('Payment saved.');
     onClose();

@@ -8,14 +8,18 @@ import { clock, cx, dayName, Empty, Ks, Money, NOTES, Photo, Pick, Select, Sheet
 import { useShop } from './store.js';
 
 const VIEWS = [['today', 'Today'], ['profit', 'Profit'], ['own', 'What we own'], ['best', 'What sells']];
+// Profit, the bank and what the shop is worth are for the owner alone.
+const NEEDS = { profit: 'profit', own: 'profit', best: 'reports' };
 
 export function Books() {
   const { allowed } = useShop();
   const [view, setView] = useState('today');
-  const View = { today: Today, profit: Profit, own: Own, best: Best }[view];
+  const views = VIEWS.filter(([id]) => !NEEDS[id] || allowed(NEEDS[id]));
+  const shown = views.some(([id]) => id === view) ? view : 'today';
+  const View = { today: Today, profit: Profit, own: Own, best: Best }[shown];
   return html`<div class="page">
     <header class="page-top"><h1>Money</h1>
-      ${allowed('reports') && html`<${Pick} label="Money" value=${view} onPick=${setView} options=${VIEWS} />`}</header>
+      ${allowed('reports') && html`<${Pick} label="Money" value=${shown} onPick=${setView} options=${views} />`}</header>
     <${View} />
   </div>`;
 }
@@ -26,20 +30,23 @@ function Today() {
   const day = openDay(shop);
   const period = daysBack(1);
   const seen = allowed('reports');
+  const isOwner = allowed('profit');
+  const ownersOnly = ['transfer', 'checkPocket', 'start'];
   const now = profit(shop, period);
   const { sales, average, pieces } = counts(shop, period);
   const [limit, setLimit] = useState(40);
-  const moves = shop.journal.filter((j) => j.at >= period.from).reverse();
+  const moves = shop.journal.filter((j) => j.at >= period.from && (isOwner || !ownersOnly.includes(j.type))).reverse();
   return html`
     ${!day && html`<div class="notice"><p>The day is closed. Open it to start selling.</p>
       <button class="main" onClick=${() => act(rules.open)}>Open the day</button></div>`}
     ${seen && html`<p class="figure"><${Ks} of=${now.sales} /></p>
-      <p class="quiet">sold today, after returns. <b><${Ks} of=${now.gross} /></b> of it is profit before rent and wages.</p>`}
+      <p class="quiet">sold today, after returns${shop.settings.tax > 0 && ' and without tax'}.
+        ${isOwner && html` <b><${Ks} of=${now.gross} /></b> of it is profit before rent and wages.`}</p>`}
     <div class="facts"><p><b>${sales}</b> sales</p><p><b>${pieces}</b> pieces</p>
       ${seen && html`<p><b><${Ks} of=${average} /></b> each on average</p>`}</div>
     ${seen && html`<dl class="places">
       <div><dt>In the drawer</dt><dd><${Ks} of=${balance(shop, 'cash')} /></dd></div>
-      <div><dt>Wallets, card and bank</dt><dd><${Ks} of=${sum(['kbz', 'wave', 'card', 'bank'], (id) => balance(shop, id))} /></dd></div>
+      ${isOwner && html`<div><dt>Wallets, card and bank</dt><dd><${Ks} of=${sum(['kbz', 'wave', 'card', 'bank'], (id) => balance(shop, id))} /></dd></div>`}
       <div><dt>To pay suppliers</dt><dd><${Ks} of=${-balance(shop, 'suppliers')} /></dd></div>
       <div><dt>Deposits we hold</dt><dd><${Ks} of=${-balance(shop, 'deposits')} /></dd></div>
     </dl>`}
@@ -176,7 +183,7 @@ function CheckWallet({ onClose }) {
   };
   return html`<${Sheet} title="Check a wallet" onClose=${onClose}><form class="stack" onSubmit=${save}>
     <${Select} label="Which one" value=${pocket} onChange=${setPocket} options=${pocketNames(['kbz', 'wave', 'card', 'bank'])} />
-    <${Money} label="Amount shown in its own app" value=${counted} onInput=${setCounted} hint=${`Our book says ${format(balance(shop, pocket))} Ks.`} />
+    <${Money} label="Amount shown in its own app" blank=${null} value=${counted} onInput=${setCounted} hint=${`Our book says ${format(balance(shop, pocket))} Ks.`} />
     ${counted !== null && difference !== 0 && html`<${Text} label=${`${format(difference)} Ks different. What happened?`} value=${note} onInput=${setNote} />`}
     <div class="row end"><button class="main">Save the check</button></div></form><//>`;
 }
@@ -228,7 +235,8 @@ function Own() {
 }
 
 function Best() {
-  const { shop } = useShop();
+  const { shop, allowed } = useShop();
+  const isOwner = allowed('profit');
   const [days, setDays] = useState(30);
   const period = daysBack(days);
   const rows = bestSellers(shop, period, (v) => v.product);
@@ -239,9 +247,9 @@ function Best() {
   return html`
     <${Pick} small label="Period" value=${days} onPick=${setDays} options=${PERIODS} />
     <div class="scroll"><table class="report">
-      <thead><tr><th>Item</th><th>Pieces</th><th>Sales</th><th>Profit</th><th>Sold through</th></tr></thead>
+      <thead><tr><th>Item</th><th>Pieces</th><th>Sales</th>${isOwner && html`<th>Profit</th>`}<th>Sold through</th></tr></thead>
       <tbody>${rows.map((r) => html`<tr><th scope="row"><${Photo} of=${photo(r.key)} />${shop.products[r.key].name}</th>
-        <td>${r.qty}</td><td>${format(r.total)}</td><td>${format(r.profit)}</td><td>${sellThrough(shop, period, r.key, r.qty)}%</td></tr>`)}</tbody>
+        <td>${r.qty}</td><td>${format(r.total)}</td>${isOwner && html`<td>${format(r.profit)}</td>`}<td>${sellThrough(shop, period, r.key, r.qty)}%</td></tr>`)}</tbody>
     </table></div>
     <p class="quiet">Sold through: of all the pieces we had, how many are gone.</p>
     <div class="columns">

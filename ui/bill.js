@@ -4,6 +4,7 @@ import { format } from '../engine/money.js';
 import { openDay } from '../engine/state.js';
 import { clock, cx, Empty, Field, Icon, Ks, many, Money, Photo, Pick, Rolling, Sheet, Stepper, variantName } from './parts.js';
 import { CustomerPicker } from './people.js';
+import { WAYS } from './receipt.js';
 import { SetAside } from './aside.js';
 import { newCart, useShop } from './store.js';
 
@@ -16,7 +17,8 @@ export function Bill({ open, onClose, onPay }) {
   const credit = back ? back.reduce((n, l) => n + l.credit, 0) : 0;
   const due = priced.total - credit;
   const held = Object.values(shop.held);
-  const isEmpty = !cart.lines.length && !back;
+  const parts = cart.parts ?? [];
+  const isEmpty = !cart.lines.length && !back && !parts.length;
   const saved = priced.gross - priced.total;
 
   const change = (variant, changes) =>
@@ -33,16 +35,23 @@ export function Bill({ open, onClose, onPay }) {
       ...now, lines: [...now.lines.filter((l) => l.variant !== variant), { variant, qty, off }],
     })));
   }
+  // Money from a wallet is already with us, so the bill cannot just go away.
+  const hasMoney = () => parts.length > 0 && !say('Some money is already in. Press Pay, then finish it or take it off there.', 'bad');
   function clear() {
+    if (hasMoney()) return;
     const before = cart;
     setCart(newCart());
     say('Bill cleared.', 'good', () => setCart((now) => (now.lines.length ? now : before)));
   }
   async function hold() {
-    if (await act(rules.hold, { cart, pieces: cart.lines.reduce((n, l) => n + l.qty, 0), total: due })) setCart(newCart());
+    if (await act(rules.hold, { cart, pieces: cart.lines.reduce((n, l) => n + l.qty, 0), total: due }, cart.id)) setCart(newCart());
   }
   async function takeBack(item) {
-    if (await act(rules.unhold, { id: item.id })) setCart({ ...item.cart, id: crypto.randomUUID() });
+    // The bill is kept in this window first. If the till stops in between, it is still on hold.
+    const claim = crypto.randomUUID();
+    const bill = { ...newCart(), ...item.cart, id: crypto.randomUUID(), claim };
+    setCart(bill);
+    setCart((await act(rules.unhold, { id: item.id }, claim)) ? bill : newCart());
     setSheet(null);
   }
   function pay() {
@@ -70,6 +79,7 @@ export function Bill({ open, onClose, onPay }) {
 
       <div class="bill-lines">
         ${cart.lostBack && html`<p class="notice">The return on this bill was already done, so it is not here any more.</p>`}
+        ${parts.map((p) => html`<p class="notice">${WAYS[p.way]} ${format(p.amount)} Ks is already in for this bill.</p>`)}
         ${isEmpty && html`<${Empty} title="Ready for the next customer">Tap a piece, or scan its tag.<//>`}
         ${back?.map((line) => html`<div class="bill-line back" key=${`back-${line.index}`}>
           <${Photo} of=${shop.variants[line.variant].photo} />
@@ -112,7 +122,7 @@ export function Bill({ open, onClose, onPay }) {
         <div class="bill-total"><span>${due < 0 ? 'Give back' : 'Total'}</span><b><${Rolling} of=${Math.abs(due)} /></b></div>
         <div class="bill-actions">
           <button class="second" onClick=${hold} disabled=${Boolean(back)}>Hold</button>
-          <button class="second" onClick=${() => setSheet('aside')} disabled=${Boolean(back)}>Set aside</button>
+          <button class="second" onClick=${() => hasMoney() || setSheet('aside')} disabled=${Boolean(back)}>Set aside</button>
           <button class="main pay" onClick=${pay}>${due < 0 ? 'Give money back' : 'Pay'}</button>
         </div>
       </div>`}

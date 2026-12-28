@@ -17,7 +17,7 @@ export function Sales() {
   const found = needle ? all.filter((s) => about(s).toLowerCase().includes(needle)) : all;
   const sale = shop.sales.get(openId);
   const totals = new Map();
-  for (const s of found) totals.set(startOfDay(s.at), (totals.get(startOfDay(s.at)) ?? 0) + s.due);
+  for (const s of found) totals.set(startOfDay(s.at), (totals.get(startOfDay(s.at)) ?? 0) + sum(s.payments, (p) => p.amount));
   const days = Map.groupBy(found.slice(0, limit), (s) => startOfDay(s.at));
 
   useScanner((code) => {
@@ -32,7 +32,7 @@ export function Sales() {
       <div class="tools"><div class="find"><${Icon} name="search" />
         <input value=${text} onInput=${(e) => setText(e.target.value)} placeholder="Number, name, phone or amount" aria-label="Find a receipt" /></div></div>
       ${[...days].map(([day, sales]) => html`<div key=${day}>
-        <h3 class="day"><span>${dayName(day)}</span><span>${format(totals.get(day))}</span></h3>
+        <h3 class="day"><span>${dayName(day)}</span><span>Paid ${format(totals.get(day))}</span></h3>
         <ul class="list">${sales.map((s) => html`<li key=${s.id}>
           <button class="list-row" aria-pressed=${s.id === openId} onClick=${() => setOpen(s.id)}>
             <span>${shop.customers[s.customer]?.name ?? s.no}<small>${clock(s.at)}, ${what(s)}</small></span>
@@ -67,7 +67,7 @@ function SaleDetail({ sale, onBack }) {
   const change = (index, changes) => setLines(lines.map((l) => (l.index === index ? { ...l, ...changes } : l)));
 
   function toBill() {
-    if (cart.lines.length) return say('Finish or hold the bill you have open first.', 'bad');
+    if (cart.lines.length || cart.parts?.length) return say('Finish or hold the bill you have open first.', 'bad');
     setCart({ ...newCart(), customer: sale.customer, back: { sale: sale.id, lines: chosen, reason } });
     go('sell');
   }
@@ -85,7 +85,7 @@ function SaleDetail({ sale, onBack }) {
           const left = line.qty - line.gone;
           return html`<li class="list-row flat">
             <${Photo} of=${variant.photo} />
-            <span>${shop.products[variant.product].name}<small>${variantName(variant)}${left ? '' : ', already back'}</small>
+            <span>${line.name}<small>${variantName(line)}${left ? '' : ', already back'}</small>
               ${lines[i].qty > 0 && html`<label class="check"><input type="checkbox" checked=${lines[i].damaged}
                 onChange=${(e) => change(i, { damaged: e.target.checked })} /> It is damaged</label>`}</span>
             <${Stepper} value=${lines[i].qty} max=${left} onChange=${(qty) => change(i, { qty })} label="Pieces coming back" />

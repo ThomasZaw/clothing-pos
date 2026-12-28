@@ -51,6 +51,8 @@ export function Sell() {
   const groups = [...new Set(Object.values(shop.products).map((p) => p.group))];
   const pieces = cart.lines.reduce((n, l) => n + l.qty, 0);
   const due = rules.dueOf(shop, cart);
+  // On a phone this bar is the only way to a bill on hold.
+  const held = Object.keys(shop.held).length;
 
   function scan(code) {
     const variant = Object.values(shop.variants).find((v) => v.code === code && forSale(shop, v.id));
@@ -94,9 +96,9 @@ export function Sell() {
           : html`<${Empty} title="Nothing matches">Try a shorter word, or scan the tag.<//>`}
       </section>
       <${Bill} open=${billOpen} onClose=${() => setBillOpen(false)} onPay=${() => setPaying(true)} />
-      ${pieces > 0 || cart.back ? html`
+      ${pieces > 0 || cart.back || cart.parts?.length || held ? html`
         <button class="bill-bar" onClick=${() => setBillOpen(true)}>
-          <span>${many(pieces, 'piece')}</span>
+          <span>${pieces || !held ? many(pieces, 'piece') : `${held} on hold`}</span>
           <b>${due < 0 && 'Back '}<${Rolling} of=${Math.abs(due)} /></b>
           <span>See the bill</span>
         </button>` : null}
@@ -181,7 +183,8 @@ function FastList({ products }) {
   );
   const [at, setAt] = useState(0);
   const body = useRef();
-  useEffect(() => setAt(0), [products.length]);
+  // A new list starts at the top, or Enter would add a row nobody looked at.
+  useEffect(() => setAt(0), [products.map((p) => p.id).join()]);
   useEffect(() => {
     const keys = (event) => {
       if (document.querySelector('dialog[open]')) return;

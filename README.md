@@ -61,12 +61,13 @@ After you add a file, run `node tools/files.js` so it also works offline.
 npm test
 ```
 
-One test does thousands of random things to a shop, then checks that the books still balance.
+One test tries 5,000 random things on a shop, about 2,000 are allowed, then it checks that the books still balance.
+Another opens the same shop in two windows, with a small stand-in for the browser's database.
 
 ## Know this before a real shop uses it
 
-- The data lives in one browser on one computer. Save a backup every day. For two tills you need a server.
-- PINs stop mistakes, not thieves.
+- The data lives in one browser on one computer. Save a backup every day, and look that the file is really there. For two tills you need a server.
+- PINs stop mistakes, not thieves. A manager does not see profit, the bank or what the shop is worth, but the file on the computer holds everything.
 - It does not connect to KBZPay or WavePay. Look at the shop's own phone before you say yes.
 
 ## Licence

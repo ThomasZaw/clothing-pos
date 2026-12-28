@@ -11,13 +11,21 @@ export function Pay({ onClose }) {
   const box = useRef();
   // I keep the bill as it was when Pay opened, because the cart is emptied as soon as it is saved.
   const [bill] = useState(cart);
-  const [due] = useState(() => rules.dueOf(shop, bill));
+  const [due, setDue] = useState(() => rules.dueOf(shop, bill));
 
   useLayoutEffect(() => {
     const dialog = box.current;
     dialog.showModal();
     return () => dialog.close();
   }, []);
+  // Another window may have changed a price. Then the new amount shows here before anybody pays it.
+  const lookAgain = () => {
+    try {
+      setDue(rules.dueOf(shop, bill));
+    } catch {
+      onClose();
+    }
+  };
   const cancel = (event) => {
     event.preventDefault();
     onClose();
@@ -26,22 +34,25 @@ export function Pay({ onClose }) {
   return html`<dialog class="pay-screen" ref=${box} onCancel=${cancel} aria-label="Pay">
     ${saleId
       ? html`<${Done} sale=${shop.sales.get(saleId)} onNext=${onClose} />`
-      : html`<${Take} bill=${bill} due=${due} onBack=${onClose} onDone=${setSaleId} />`}
+      : html`<${Take} bill=${bill} due=${due} onBack=${onClose} onDone=${setSaleId} onRefused=${lookAgain} />`}
   </dialog>`;
 }
 
-function Take({ bill, due, onBack, onDone }) {
-  const { shop, act, setCart } = useShop();
+function Take({ bill, due, onBack, onDone, onRefused }) {
+  const { shop, cart, act, setCart, sure } = useShop();
   const { ways, cashStep } = shop.settings;
   const [way, setWay] = useState(ways[0]);
-  const [parts, setParts] = useState([]);
+  // Money already taken stays with the bill, so a reload does not ask the customer for it again.
+  const parts = cart.parts ?? [];
   const [given, setGiven] = useState(0);
   const [amount, setAmount] = useState(0);
   const [ref, setRef] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const left = Math.abs(due) - sum(parts, (p) => p.amount);
   const giveBack = due < 0;
+  const taken = sum(parts, (p) => p.amount);
+  const tooMuch = parts.length > 0 && taken > due;
+  const left = tooMuch ? 0 : Math.abs(due) - taken;
   const isCash = way === 'cash';
   const now = isCash ? { way, given } : { way, amount: amount || left, ref: ref.trim() };
   const result = settle(left, isCash ? [{ way, given }] : [{ way, amount: now.amount }], cashStep);
@@ -49,14 +60,14 @@ function Take({ bill, due, onBack, onDone }) {
   const refs = [...shop.sales.values()].flatMap((s) => s.payments.map((p) => p.ref)).filter(Boolean);
   const isUsed = !isCash && ref.trim() && refs.includes(ref.trim());
 
-  const ready = giveBack || (isCash ? given >= cashDue : now.amount <= left);
+  const ready = !tooMuch && (giveBack || (isCash ? given >= cashDue : now.amount <= left));
 
   async function finish(payments) {
     if (busy) return;
     setBusy(true);
-    const id = await act(rules.sale, { ...bill, payments }, bill.id);
+    const id = await act(rules.sale, { ...bill, payments, shown: due }, bill.id);
     setBusy(false);
-    if (!id) return;
+    if (!id) return onRefused();
     setCart(newCart());
     onDone(id);
   }
@@ -65,10 +76,14 @@ function Take({ bill, due, onBack, onDone }) {
     if (!ready) return;
     if (giveBack) return finish([{ way, ref: ref.trim() }]);
     if (result.ok) return finish([...parts, ...(left ? [now] : [])]);
-    setParts([...parts, now]);
+    setCart({ parts: [...parts, now] });
     setAmount(0);
     setRef('');
     setWay(ways.find((w) => w !== way) ?? way);
+  }
+  async function takeOff(part) {
+    const text = `Give the ${format(part.amount)} Ks back in ${WAYS[part.way]} first. Then this bill forgets it.`;
+    if (await sure('Take this money off?', text, 'I gave it back')) setCart({ parts: parts.filter((p) => p !== part) });
   }
   const type = (digits) => setGiven((old) => Math.min(99999999, Number(`${old}${digits}`)));
 
@@ -86,6 +101,7 @@ function Take({ bill, due, onBack, onDone }) {
   });
 
   const label = () => {
+    if (tooMuch) return `${format(taken - Math.max(0, due))} Ks too much is in`;
     if (giveBack) return `Give back ${format(isCash ? cashDue : left)} Ks`;
     if (isCash) return ready ? 'Take the cash' : `${format(cashDue - given)} Ks to go`;
     if (now.amount < left) return `Take ${format(now.amount)} Ks, then the rest`;
@@ -97,7 +113,8 @@ function Take({ bill, due, onBack, onDone }) {
     <div class="take-main" tabindex="-1" autofocus>
       <p class="take-label">${giveBack ? 'Give back' : parts.length ? 'Still to pay' : 'To pay'}</p>
       <p class="take-due"><${Ks} of=${isCash ? cashDue : left} /></p>
-      ${parts.map((p) => html`<p class="quiet">${WAYS[p.way]} ${format(p.amount)} Ks is in.</p>`)}
+      ${parts.map((p) => html`<p class="quiet">${WAYS[p.way]} ${format(p.amount)} Ks is in.
+        <button class="plain" onClick=${() => takeOff(p)}>Take it off</button></p>`)}
       <${Pick} label="How" value=${way} onPick=${setWay} options=${ways.map((w) => [w, WAYS[w]])} />
 
       ${isCash && !giveBack && html`

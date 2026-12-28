@@ -1,3 +1,4 @@
+import { startOfDay } from '../engine/reports.js';
 import { apply, balance, emptyShop, openDay, stockOf, variantId } from '../engine/state.js';
 import * as rules from '../engine/rules.js';
 import { COLOURS, GARMENTS, photoOf } from './garments.js';
@@ -167,19 +168,21 @@ export function sampleRecords(shopInfo, now = Date.now()) {
   for (let ago = DAYS; ago >= 0; ago -= 1) {
     const today = ago === 0;
     // Today must look alive whenever someone opens the demo, even at six in the morning.
-    const start = today ? now - 5 * HOUR : morning(ago);
+    // It never starts before midnight, or the open day would belong to yesterday.
+    const start = today ? Math.max(startOfDay(now), now - 5 * HOUR) : morning(ago);
+    const span = today ? now - start : 5 * HOUR;
     const date = new Date(start);
     run(rules.open, 'min-khant', {}, start);
-    fillShelves(start + HOUR / 4);
+    fillShelves(start + span / 20);
     if (ago % 8 === 5) buyMore(start + HOUR / 2);
     if (!today) spend(date.getDate(), start + HOUR);
     const weekend = [0, 6].includes(date.getDay());
     const customers = (weekend ? 11 : 6) + upTo(5);
-    const length = today ? 4.8 * HOUR : 10 * HOUR;
+    const length = today ? span * 0.96 : 10 * HOUR;
     for (let i = 0; i < customers; i += 1) {
-      const at = start + 3 * HOUR * 0.1 + (length * (i + next() * 0.8)) / (customers + 1);
+      const at = start + span * 0.06 + (length * (i + next() * 0.8)) / (customers + 1);
       const id = sell(at);
-      if (id && next() < 0.05) exchangeOne(id, at + 60000);
+      if (id && next() < 0.05) exchangeOne(id, Math.min(now, at + 60000));
     }
     if (!today) closeDay(start + 11 * HOUR);
   }
@@ -195,6 +198,6 @@ export function sampleRecords(shopInfo, now = Date.now()) {
       payments: [{ way: 'kbz', amount: 10000 }],
       collectBy: now + 9 * 24 * HOUR,
     };
-    run(rules.aside, 'min-khant', input, now - 60000);
+    run(rules.aside, 'min-khant', input, Math.max(startOfDay(now), now - 60000));
   }
 }

@@ -2,7 +2,7 @@ import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { format, sum } from '../engine/money.js';
 import { lowStock } from '../engine/reports.js';
-import { PLACES, stockOf } from '../engine/state.js';
+import { PLACES, stockList, stockOf } from '../engine/state.js';
 import { Buying } from './buying.js';
 import { Count } from './count.js';
 import { Labels } from './labels.js';
@@ -15,9 +15,11 @@ export function Stock() {
   const { allowed } = useShop();
   const [view, setView] = useState('pieces');
   const views = VIEWS.filter(([id]) => allowed('stock') || ['pieces', 'labels'].includes(id));
-  const View = { pieces: Pieces, count: Count, buying: Buying, labels: Labels }[view];
+  // Somebody may lose this right while the page is open.
+  const shown = views.some(([id]) => id === view) ? view : 'pieces';
+  const View = { pieces: Pieces, count: Count, buying: Buying, labels: Labels }[shown];
   return html`<div class="page">
-    <header class="page-top"><h1>Stock</h1><${Pick} label="Stock" value=${view} onPick=${setView} options=${views} /></header>
+    <header class="page-top"><h1>Stock</h1><${Pick} label="Stock" value=${shown} onPick=${setView} options=${views} /></header>
     <${View} />
   </div>`;
 }
@@ -26,17 +28,18 @@ function Pieces() {
   const { shop, act, say, allowed } = useShop();
   const [text, setText] = useState('');
   const [openId, setOpen] = useState(null);
-  const active = Object.values(shop.variants).filter((v) => v.active);
-  const kept = sum(active, (v) => stockOf(shop, v.id).aside);
+  const here = stockList(shop);
+  const kept = sum(here, (v) => stockOf(shop, v.id).aside);
   const products = Object.values(shop.products)
     .filter((p) => p.name.toLowerCase().includes(text.toLowerCase().trim()))
     .map((product) => {
-      const own = active.filter((v) => v.product === product.id);
+      const own = here.filter((v) => v.product === product.id);
       const stock = own.map((v) => stockOf(shop, v.id));
       return { product, own, left: sum(stock, (s) => s.free), value: sum(stock, (s) => s.value) };
-    });
+    })
+    .filter(({ own }) => own.length);
   const low = lowStock(shop);
-  const empty = active.filter((v) => stockOf(shop, v.id).shop === 0 && stockOf(shop, v.id).store > 0);
+  const empty = here.filter((v) => v.active && stockOf(shop, v.id).shop === 0 && stockOf(shop, v.id).store > 0);
 
   async function fill() {
     const lines = empty.map((v) => ({ variant: v.id, qty: Math.min(2, stockOf(shop, v.id).store) }));
@@ -72,7 +75,7 @@ function Pieces() {
 // Colour down the side, size across: the way every clothing shop thinks about stock.
 function Matrix({ product, onClose }) {
   const { shop } = useShop();
-  const own = Object.values(shop.variants).filter((v) => v.product === product.id && v.active);
+  const own = stockList(shop).filter((v) => v.product === product.id);
   const colours = [...new Map(own.map((v) => [v.colour, v])).values()];
   const sizes = [...new Set(own.map((v) => v.size))];
   const [variant, setVariant] = useState(null);
@@ -106,7 +109,7 @@ const why = (shop, { type, qty, ref }) => {
 };
 
 function OneSize({ variant }) {
-  const { shop, act, say, allowed } = useShop();
+  const { shop, act, say, sure, allowed } = useShop();
   const stock = stockOf(shop, variant.id);
   // Every action ends at zero, so a second tap has nothing left to move.
   const [qty, setQty] = useState(0);
@@ -122,6 +125,9 @@ function OneSize({ variant }) {
     }
   }
   async function damaged() {
+    const worth = rules.countValue(shop, variant.id, -qty);
+    const text = `${many(qty, 'piece')} of ${variantName(variant)} will be written off as a loss of ${format(-worth)} Ks. This cannot be undone.`;
+    if (!(await sure('Take them out?', text, 'Take out'))) return;
     if (await act(rules.damage, { variant: variant.id, place: from, qty, note })) {
       say('Taken out of the stock.');
       setNote('');

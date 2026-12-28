@@ -94,7 +94,7 @@ async function start() {
   const name = SHOPS[wanted] ? wanted : 'hnin-lane';
   try {
     const log = await openShop(`zx-pos-${name}`, () => startOver(name));
-    if (log.isEmpty()) await log.replaceWith(sampleRecords(SHOPS[name]));
+    if (log.isEmpty()) await log.begin(sampleRecords(SHOPS[name]));
     // Ask the browser not to clean up our records when the disk is full.
     navigator.storage?.persist?.();
     // The look must be there before the first screen, or a dark shop flashes white.

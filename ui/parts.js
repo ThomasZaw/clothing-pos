@@ -1,5 +1,5 @@
 import { html, useEffect, useRef, useState } from '../vendor/preact-htm.js';
-import { format, typedMoney } from '../engine/money.js';
+import { format, plainDigits, typedMoney } from '../engine/money.js';
 import { ICONS } from './icons.js';
 
 export const cx = (...names) => names.filter(Boolean).join(' ');
@@ -55,14 +55,15 @@ export function Text({ label, value, onInput, hint, ...rest }) {
   <//>`;
 }
 
-// Shows 45,600 while the value stays a plain number.
-export function Money({ label, value, onInput, hint, ...rest }) {
+// Shows 45,600 while the value stays a plain number. Give blank=${null} where an empty field must not mean zero.
+export function Money({ label, value, onInput, hint, blank = 0, ...rest }) {
   const [text, setText] = useState('');
-  const read = (e) => { setText(e.target.value); onInput(typedMoney(e.target.value)); };
+  const read = (e) => { setText(e.target.value); onInput(plainDigits(e.target.value) ? typedMoney(e.target.value) : blank); };
+  const zero = value === 0 && blank === null ? '0' : '';
   // While someone types 45,600.00 the dot has to stay, or the next zero would make it ten times more.
-  const shown = text.includes('.') && typedMoney(text) === value ? text : value ? format(value) : '';
+  const shown = text.includes('.') && typedMoney(text) === value ? text : value ? format(value) : zero;
   return html`<${Field} label=${label} hint=${hint}>
-    <input inputmode="numeric" class="number" value=${shown} placeholder="0"
+    <input inputmode="numeric" class="number" value=${shown} placeholder=${blank === null ? '' : '0'}
       onInput=${read} onBlur=${() => setText('')} autocomplete="off" ...${rest} />
   <//>`;
 }
@@ -83,12 +84,13 @@ export function Pick({ label, value, onPick, options, small }) {
   </div>`;
 }
 
+// null means nobody answered yet. It shows a small line, and minus turns it into a real zero.
 export function Stepper({ value, onChange, min = 0, max = 999, label }) {
   return html`<div class="stepper" role="group" aria-label=${label}>
-    <button type="button" disabled=${value <= min} onClick=${() => onChange(value - 1)} aria-label="One less">
+    <button type="button" disabled=${value !== null && value <= min} onClick=${() => onChange(value === null ? 0 : value - 1)} aria-label="One less">
       <${Icon} name="minus" /></button>
-    <output>${value}</output>
-    <button type="button" disabled=${value >= max} onClick=${() => onChange(value + 1)} aria-label="One more">
+    <output>${value ?? '-'}</output>
+    <button type="button" disabled=${value >= max} onClick=${() => onChange((value ?? 0) + 1)} aria-label="One more">
       <${Icon} name="plus" /></button>
   </div>`;
 }

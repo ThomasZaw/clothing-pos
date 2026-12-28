@@ -17,8 +17,6 @@ const Row = ({ name, amount, strong }) =>
 // The same paper on the screen, in the history and from the printer.
 export function Receipt({ shop, sale }) {
   const { settings } = shop;
-  const full = (line) => shop.variants[line.variant];
-  const nameOf = (line) => shop.products[full(line).product].name;
   const before = sum(sale.lines, (l) => l.price * l.qty);
   const saved = before - sale.total;
   const tax = sale.tax - (sale.back?.tax ?? 0);
@@ -33,11 +31,11 @@ export function Receipt({ shop, sale }) {
     </header>
     <p class="r-when"><span>${fullDate(sale.at)}, ${clock(sale.at)}</span><span>${shop.staff[sale.by]?.name}</span></p>
     ${sale.lines.map((line) => html`<div class="r-item">
-      <span>${nameOf(line)}<small>${variantName(full(line))}${line.qty > 1 && `, ${line.qty} x ${format(line.price)}`}</small></span>
+      <span>${line.name}<small>${variantName(line)}${line.qty > 1 && `, ${line.qty} x ${format(line.price)}`}</small></span>
       <span>${format(line.price * line.qty)}</span>
     </div>`)}
     ${sale.back?.lines.map((line) => html`<div class="r-item">
-      <span>${nameOf(line)}<small>${variantName(full(line))}, came back</small></span>
+      <span>${line.name}<small>${variantName(line)}, came back</small></span>
       <span>${format(-(line.credit ?? line.total))}</span>
     </div>`)}
     <div class="r-sum">

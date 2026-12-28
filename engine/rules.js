@@ -1,6 +1,7 @@
+import { isBarcode } from './barcode.js';
 import { entries, EXPENSES, POCKETS } from './ledger.js';
-import { isMoney, partOf, percentOf, plainDigits, priceLines, roundDown, settle, share, sum } from './money.js';
-import { balance, forSale, openDay, priceOf, stockOf } from './state.js';
+import { format, isMoney, partOf, percentOf, plainDigits, priceLines, roundDown, settle, share, sum } from './money.js';
+import { balance, forSale, openDay, priceOf, ROLES, stockOf } from './state.js';
 import { costOf, openBook } from './stockbook.js';
 
 // Every rule of the shop is here. Each function checks one action and returns the record to save.
@@ -17,6 +18,8 @@ const stop = (message, code) => {
 };
 const onlyOnce = (lines) =>
   new Set(lines.map((l) => l.index)).size === lines.length || stop('The same line is there twice.');
+// shown is what the person saw on the screen. If another window changed it since, they must look again.
+const sameAs = (shown, now, message) => shown === undefined || shown === now || stop(message, 'changed');
 const isPieces = (n) => Number.isSafeInteger(n) && n > 0;
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -32,6 +35,8 @@ const NEEDS = {
   reports: 'manager',
   expense: 'manager',
   drawer: 'manager',
+  customers: 'manager',
+  profit: 'owner',
   money: 'owner',
   setup: 'owner',
 };
@@ -58,24 +63,25 @@ export function memberLevel(shop, customerId) {
 }
 
 // A return is taken off the person who bought it, whoever brings it back.
+// Both sides use the price before the cash was rounded, so a full return leaves nothing behind.
 export function spentBy(shop, customerId) {
   const isTheirs = (sale) => sale.customer === customerId;
   return sum([...shop.sales.values()], (sale) => {
     const bought = isTheirs(sale) ? sale.total : 0;
-    return bought - (sale.back && isTheirs(shop.sales.get(sale.back.sale)) ? sale.back.credit : 0);
+    return bought - (sale.back && isTheirs(shop.sales.get(sale.back.sale)) ? sum(sale.back.lines, (l) => l.total) : 0);
   });
 }
 
 // The price of a cart, used by the screen and by the rule below, so they can never disagree.
-export function priceCart(shop, cart) {
+export function priceCart(shop, cart, isPromised = false) {
   const lines = cart.lines.map(({ variant, qty, off, price }) => {
     const product = shop.products[shop.variants[variant]?.product];
     if (!product) stop('This item is no longer in the shop.');
     // Only a set-aside keeps its old price. Everything else sells at the price of today.
-    return { variant, qty, off, price: cart.aside ? price : priceOf(product) };
+    return { variant, qty, off, price: isPromised ? price : priceOf(product) };
   });
   // The price of a set-aside was agreed on the first day, so a new member level cannot change it.
-  const member = cart.aside ? null : memberLevel(shop, cart.customer);
+  const member = isPromised ? null : memberLevel(shop, cart.customer);
   const byHand = priceLines(lines, cart.off);
   const asMember = priceLines(lines, member && { kind: 'percent', value: member.percent });
   // The better discount wins. They are never added together.
@@ -103,37 +109,48 @@ export function returnValue(sale, lines) {
     if (!line) stop('Choose a piece from this receipt.');
     if (!isPieces(qty) || qty > line.qty - line.gone) stop('That is more than the customer bought.');
     const part = (amount) => partOf(amount, line.qty, line.gone, qty);
-    const [total, rounded] = [part(line.total), part(line.rounded)];
+    const [total, rounded] = [part(line.total), part(line.rounded ?? 0)];
     // credit is what the customer really paid for it, after the cash was rounded.
     return { index, qty, variant: line.variant, total, rounded, credit: total - rounded, tax: part(line.tax), cost: part(line.cost) };
   });
 }
 
+function checkCart(shop, { customer, lines, off }) {
+  if (customer && !shop.customers[customer]) stop('Choose the customer again.');
+  if (lines.some((l) => !isPieces(l.qty))) stop('Check the number of pieces.');
+  if ([off, ...lines.map((l) => l.off)].some((o) => o && !isGoodDiscount(o))) stop('Check the discount.');
+  const hidden = lines.find((l) => !forSale(shop, l.variant));
+  if (hidden) stop(`${nameOf(shop, hidden.variant)} is not for sale now.`);
+}
+
 // One record can sell, take back, or do both at once (an exchange).
 export function sale(shop, by, cart) {
+  if (cart.aside) stop('Collect this from the set aside list.');
+  checkCart(shop, cart);
+  return finishSale(shop, by, cart);
+}
+
+// item is a set-aside that is collected now. Only asideCollect can give it, because its price is already agreed.
+function finishSale(shop, by, cart, item) {
   mustBeOpen(shop);
   const { settings } = shop;
   const book = openBook(shop);
   const back = cart.back && takeBack(shop, by, cart, book);
   if (!cart.lines.length && !back) stop('Add something to sell first.');
 
-  const priced = priceCart(shop, cart);
-  if (cart.lines.some((l) => !isPieces(l.qty))) stop('Check the number of pieces.');
-  if (cart.lines.some((l) => l.off && !isGoodDiscount(l.off))) stop('Check the discount.');
-  if (cart.off && !isGoodDiscount(cart.off)) stop('Check the discount.');
-  const hidden = !cart.aside && cart.lines.find((l) => !forSale(shop, l.variant));
-  if (hidden) stop(`${nameOf(shop, hidden.variant)} is not for sale now.`);
-  if (!cart.aside && isBigDiscount(shop, priced)) mustBe(shop, by, 'bigDiscount', cart.approvedBy);
+  const priced = priceCart(shop, cart, Boolean(item));
+  const deposit = item?.paid ?? 0;
+  const due = priced.total - (back?.credit ?? 0) - deposit;
+  sameAs(cart.shown, due, `The amount changed while you were here. It is ${format(Math.abs(due))} Ks now.`);
+  if (!item && isBigDiscount(shop, priced)) mustBe(shop, by, 'bigDiscount', cart.approvedBy);
 
   let found = 0;
   const lines = priced.lines.map((line) => {
-    if (!cart.aside) found += findMissing(shop, by, cart, book, line);
+    if (!item) found += findMissing(shop, by, cart, book, line);
     const { variant, qty } = line;
-    return { ...line, cost: cart.aside ? book.take(variant, 'aside', qty) : book.sell(variant, qty) };
+    return { ...line, cost: item ? book.take(variant, 'aside', qty) : book.sell(variant, qty) };
   });
 
-  const deposit = cart.aside ? shop.asides[cart.aside].paid : 0;
-  const due = priced.total - (back?.credit ?? 0) - deposit;
   if (due < 0 && back) mustBe(shop, by, 'refund', cart.approvedBy);
   const paid = due >= 0 ? takeMoney(shop, due, cart.payments) : giveMoney(shop, -due, cart.payments);
 
@@ -155,7 +172,7 @@ export function sale(shop, by, cart) {
     due,
     ...paid.data,
     ...(back && { back: { sale: cart.back.sale, lines: back.lines, credit: back.credit, tax: back.tax, reason: cart.back.reason } }),
-    ...(cart.aside && { aside: cart.aside }),
+    ...(item && { aside: item.id }),
     ...(cart.approvedBy && { approvedBy: cart.approvedBy }),
   };
   return {
@@ -250,10 +267,12 @@ function giveMoney(shop, amount, payments = []) {
 
 // ---------- Setting aside ----------
 
-export function aside(shop, by, { customer, lines, off, payments, collectBy, approvedBy }) {
+export function aside(shop, by, { customer, lines, off, payments, collectBy, shown, approvedBy }) {
   mustBeOpen(shop);
   if (!shop.customers[customer]) stop('Choose the customer first, so we know who to call.');
+  checkCart(shop, { customer, lines, off });
   const priced = priceCart(shop, { customer, lines, off });
+  sameAs(shown, priced.total, `The price changed while you were here. It is ${format(priced.total)} Ks now.`);
   if (isBigDiscount(shop, priced)) mustBe(shop, by, 'bigDiscount', approvedBy);
   const book = openBook(shop);
   for (const { variant, qty } of priced.lines) {
@@ -288,18 +307,23 @@ const waiting = (shop, id) => {
   return item?.status === 'waiting' ? item : stop('This one is already finished.');
 };
 
-export function asidePay(shop, by, { aside: id, payments }) {
+const paidElsewhere = 'A payment was just saved in another window. Look at the amount again.';
+
+export function asidePay(shop, by, { aside: id, payments, shown }) {
   mustBeOpen(shop);
   const item = waiting(shop, id);
+  sameAs(shown, item.total - item.paid, paidElsewhere);
   const amount = sum(payments, (p) => p.amount);
   if (amount <= 0 || item.paid + amount > item.total) stop('Check the amount.');
   const amounts = takeDeposit(shop, payments);
   return { type: 'asidePay', data: { aside: id, amount }, entries: entries({ ...amounts, deposits: -amount }) };
 }
 
-export function asideCollect(shop, by, { aside: id, payments }) {
-  const { customer, lines, off } = waiting(shop, id);
-  return sale(shop, by, { customer, lines, off, payments, aside: id });
+export function asideCollect(shop, by, { aside: id, payments, shown }) {
+  const item = waiting(shop, id);
+  sameAs(shown, item.total - item.paid, paidElsewhere);
+  const { customer, lines, off } = item;
+  return finishSale(shop, by, { customer, lines, off, payments }, item);
 }
 
 export function asideCancel(shop, by, { aside: id, fee = 0, way = 'cash', approvedBy }) {
@@ -345,6 +369,7 @@ export function count(shop, by, { place, lines, note = '' }) {
   const book = openBook(shop);
   let brought = 0;
   for (const { variant, expected, counted, lastCount, cost } of lines) {
+    if (!shop.variants[variant]) stop('This item is no longer in the shop.');
     if (!Number.isSafeInteger(counted) || counted < 0) stop('A count cannot be below zero.');
     if (shop.lastCount[`${place} ${variant}`] !== lastCount) stop(`${nameOf(shop, variant)} was just counted by somebody else.`);
     const change = counted - expected;
@@ -400,24 +425,26 @@ export function order(shop, by, { supplier, lines, note = '' }) {
   mustBe(shop, by, 'buy');
   if (!shop.suppliers[supplier]) stop('Choose the supplier.');
   if (!lines.length) stop('Add something to order.');
-  if (lines.some((l) => !shop.variants[l.variant] || !isPieces(l.qty) || !isMoney(l.cost))) {
-    stop('Check the pieces and the cost.');
-  }
+  if (lines.some((l) => !shop.variants[l.variant] || !isPieces(l.qty))) stop('Check the pieces.');
+  // An empty cost would make every sale look like pure profit.
+  const noCost = lines.find((l) => !isMoney(l.cost));
+  if (noCost) stop(`Enter what one ${nameOf(shop, noCost.variant)} cost you. Write 0 if it was free.`);
   return { type: 'order', data: { supplier, lines, note } };
 }
 
 // Transport is part of what the clothes cost us, so I share it over the pieces.
-export function receive(shop, by, { order: id, lines, place, freight = 0, freightFrom = 'cash', last = false }) {
+export function receive(shop, by, { order: id, lines, place, freight = 0, freightFrom = 'cash', last = false, shown }) {
   mustBe(shop, by, 'buy');
   placeOk(place);
   const from = shop.orders[id];
   if (!from?.open) stop('This order is already finished.');
+  sameAs(shown, sum(from.lines, (l) => l.got), 'A delivery was just saved in another window. Look at what arrived again.');
   const arrived = lines.filter((l) => l.qty > 0);
   // Closing an order with nothing more coming is fine. Saving an empty delivery is not.
   if (!arrived.length && (!last || freight)) stop('Enter what arrived.');
   onlyOnce(arrived);
-  mustHave(shop, freightFrom, freight);
   if (!isMoney(freight)) stop('Check the transport money.');
+  if (freight) mustHave(shop, freightFrom, freight);
 
   const costs = arrived.map(({ index, qty }) => {
     const line = from.lines[index];
@@ -447,11 +474,14 @@ export function sendBack(shop, by, { order: id, index, place, qty, credit, refun
   const from = shop.orders[id] ?? stop('Choose the order.');
   const line = from.lines[index] ?? stop('Choose a piece from this order.');
   const { variant } = line;
+  if (!['bad', 'shop', 'store'].includes(place)) stop('Choose where the pieces are.');
   if (!isPieces(qty) || qty > line.got - line.sent) stop('That is more than this order brought.');
   if (stockOf(shop, variant)[place] < qty) stop('There are not that many pieces there.');
   if (!isMoney(credit)) stop('Check the credit.');
+  if (credit > line.cost * qty) stop(`These pieces cost ${format(line.cost * qty)} Ks. The supplier cannot give back more.`);
   isPocket(refundTo);
   const refund = Math.max(0, credit - from.owed);
+  if (refund) drawerOpen(shop, refundTo);
   const book = openBook(shop);
   const cost = place === 'bad' ? 0 : book.take(variant, place, qty);
   if (place === 'bad') book.put(variant, 'bad', -qty, 0);
@@ -463,9 +493,10 @@ export function sendBack(shop, by, { order: id, index, place, qty, credit, refun
   };
 }
 
-export function paySupplier(shop, by, { order: id, amount, from, ref = '' }) {
+export function paySupplier(shop, by, { order: id, amount, from, ref = '', shown }) {
   mustBe(shop, by, 'buy');
   const { owed } = shop.orders[id] ?? stop('Choose the order.');
+  sameAs(shown, owed, 'This debt just changed in another window. Look at the amount again.');
   if (!isMoney(amount) || !amount || amount > owed) stop('Check the amount.');
   mustHave(shop, from, amount);
   return {
@@ -478,8 +509,11 @@ export function paySupplier(shop, by, { order: id, amount, from, ref = '' }) {
 // ---------- Money ----------
 
 const isPocket = (pocket) => POCKETS.includes(pocket) || stop('Choose where the money is.');
+// Cash that moves while the day is closed would be missing tomorrow, and no closing paper could explain it.
+const drawerOpen = (shop, pocket) => pocket === 'cash' && mustBeOpen(shop);
 function mustHave(shop, pocket, amount) {
   isPocket(pocket);
+  drawerOpen(shop, pocket);
   if (balance(shop, pocket) < amount) stop('There is not enough money there.', 'money');
 }
 
@@ -489,7 +523,8 @@ export function start(shop, by, { stock, money }) {
   if (shop.journal.length) stop('The shop already has records.');
   const book = openBook(shop);
   for (const { variant, place, qty, cost } of stock) {
-    if (!isPieces(qty) || !isMoney(cost)) stop('Check the pieces and the cost.');
+    placeOk(place);
+    if (!shop.variants[variant] || !isPieces(qty) || !isMoney(cost)) stop('Check the pieces and the cost.');
     book.put(variant, place, qty, qty * cost);
   }
   const value = sum(book.moves, (m) => m.value);
@@ -537,6 +572,7 @@ export function transfer(shop, by, { from, to, amount, fee = 0, note = '' }) {
   if (from === to) stop('Choose two different places.');
   if (from !== 'owner') mustHave(shop, from, amount + fee);
   if (to !== 'owner') isPocket(to);
+  drawerOpen(shop, to);
   return {
     type: 'transfer',
     data: { from, to, amount, note },
@@ -548,6 +584,7 @@ export function transfer(shop, by, { from, to, amount, fee = 0, note = '' }) {
 export function checkPocket(shop, by, { pocket, counted, note = '' }) {
   mustBe(shop, by, 'money');
   isPocket(pocket);
+  drawerOpen(shop, pocket);
   if (!isMoney(counted)) stop('Enter what the app shows.');
   const difference = counted - balance(shop, pocket);
   if (difference && !note.trim()) stop('It is different. Write what may have happened.', 'note');
@@ -564,15 +601,18 @@ export function product(shop, by, item) {
   mustBe(shop, by, 'setup', item.approvedBy);
   if (!item.name?.trim()) stop('Give it a name.');
   if (!isMoney(item.price) || !item.price) stop('Enter the price.');
-  if (item.salePrice && item.salePrice >= item.price) stop('The sale price must be lower than the price.');
+  if (!isMoney(item.salePrice ?? 0) || item.salePrice >= item.price) stop('The sale price must be lower than the price.');
   if (!item.variants.length) stop('Add at least one size.');
   const codes = item.variants.map((v) => v.code);
+  if (!codes.every(isBarcode)) stop('A barcode can only have plain letters and numbers.');
   const taken = Object.values(shop.variants).some((v) => v.product !== item.id && codes.includes(v.code));
   if (taken || new Set(codes).size < codes.length) stop('Two items cannot have the same barcode.');
   return { type: 'product', data: item };
 }
 
-export function customer(shop, by, item) {
+// Anyone at the counter can add a customer. Changing one needs a manager, because pieces may be waiting under that name.
+export function customer(shop, by, { approvedBy, ...item }) {
+  if (shop.customers[item.id]) mustBe(shop, by, 'customers', approvedBy);
   const phone = plainDigits(item.phone);
   if (!item.name?.trim()) stop('Enter the name.');
   if (phone.length < 7) stop('Check the phone number.');
@@ -591,6 +631,7 @@ export function staff(shop, by, person) {
   // The very first person makes the shop, so there is nobody to ask yet.
   if (Object.keys(shop.staff).length) mustBe(shop, by, 'setup');
   if (!person.name?.trim()) stop('Enter the name.');
+  if (!ROLES.includes(person.role)) stop('Choose the role.');
   if (!/^\d{4}$/.test(person.pin)) stop('The PIN needs 4 numbers.');
   const others = Object.values(shop.staff).filter((s) => s.id !== person.id && s.active);
   if (others.some((s) => s.pin === person.pin)) stop('Choose a different PIN.');

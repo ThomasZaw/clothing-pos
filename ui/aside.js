@@ -14,14 +14,13 @@ export function SetAside({ total, onClose }) {
   const [amount, setAmount] = useState(Math.ceil(total / 5 / 1000) * 1000);
   const [way, setWay] = useState(shop.settings.ways[0]);
   const [until, setUntil] = useState(dateText(Date.now() + 2 * WEEK));
-  const [id] = useState(crypto.randomUUID());
   const customer = shop.customers[cart.customer];
 
   async function save(event) {
     event.preventDefault();
     const collectBy = new Date(`${until}T18:00`).getTime();
     const { customer: who, lines, off } = cart;
-    if (!(await act(rules.aside, { customer: who, lines, off, payments: [{ way, amount }], collectBy }, id))) return;
+    if (!(await act(rules.aside, { customer: who, lines, off, payments: [{ way, amount }], collectBy, shown: total }, cart.id))) return;
     setCart(newCart());
     say(`Kept for ${customer.name}.`);
     onClose();
