@@ -1,5 +1,6 @@
 // A very small stand-in for the browser's database, so log.js can be tested without a browser.
 // Two calls to openShop with the same name behave like two windows of the same shop.
+// Like the real one, it writes everything of a transaction or nothing, and no id can be there twice.
 const databases = new Map();
 const channels = new Set();
 
@@ -23,12 +24,21 @@ function database(rows) {
     transaction() {
       const transaction = {};
       const from = (range) => [...rows.list].filter(([key]) => !range || key > range.above);
-      setTimeout(() => setTimeout(() => transaction.oncomplete?.()));
+      let draft = null;
+      const write = () => (draft ??= new Map(rows.list));
+      setTimeout(() => setTimeout(() => {
+        if (transaction.error) return transaction.onabort?.();
+        if (draft) rows.list = draft;
+        transaction.oncomplete?.();
+      }));
       transaction.objectStore = () => ({
         getAll: (range, most) => answer(() => structuredClone(from(range).slice(0, most).map(([, record]) => record))),
         getAllKeys: (range, most) => answer(() => from(range).slice(0, most).map(([key]) => key)),
-        clear: () => rows.list.clear(),
-        add: (record) => rows.list.set((rows.last += 1), structuredClone(record)),
+        clear: () => write().clear(),
+        add(record) {
+          if ([...write().values()].some((r) => r.id === record.id)) transaction.error ??= new Error('That id is already there');
+          write().set((rows.last += 1), structuredClone(record));
+        },
       });
       return transaction;
     },

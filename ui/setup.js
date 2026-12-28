@@ -2,10 +2,10 @@ import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { format, plainDigits } from '../engine/money.js';
 import { fromBackup, toBackup } from '../engine/log.js';
-import { variantId } from '../engine/state.js';
-import { COLOURS, GARMENTS, photoOf } from '../shops/garments.js';
 import { SHOPS } from '../shops/index.js';
+import { variantsOf } from '../shops/new.js';
 import { sampleRecords } from '../shops/sample.js';
+import { ColoursAndSizes, LOOKS, ROUNDING } from './item.js';
 import { cx, fullDate, Ks, Money, Photo, Pick, Select, Sheet, Text } from './parts.js';
 import { WAYS } from './receipt.js';
 import { startOver, useShop } from './store.js';
@@ -26,12 +26,11 @@ export function Setup() {
   </div>`;
 }
 
-const LOOKS = [['paper', 'Paper'], ['rail', 'Rail'], ['tiles', 'Tiles'], ['cloth', 'Silk house'], ['scan', 'Fast counter']];
-
 function ShopDetails() {
   const { shop, act, say } = useShop();
   const { settings } = shop;
-  const [form, setForm] = useState(settings);
+  // A shop from before the return setting: what its receipt promised is already chosen here.
+  const [form, setForm] = useState({ ...settings, refunds: rules.givesMoneyBack(settings) ? 'money' : 'exchange' });
   const set = (key) => (value) => setForm({ ...form, [key]: value });
   const number = (key) => (value) => set(key)(Math.max(0, Math.floor(Number(value)) || 0));
   const flip = (way) => set('ways')(form.ways.includes(way) ? form.ways.filter((w) => w !== way) : [...form.ways, way]);
@@ -39,7 +38,11 @@ function ShopDetails() {
 
   const save = async (event) => {
     event.preventDefault();
-    if (await act(rules.settings, form)) say('Saved.');
+    // A level without a name is one the owner took away.
+    const levels = form.levels.filter((l) => l.name.trim());
+    if (!(await act(rules.settings, { ...form, levels }))) return;
+    set('levels')(levels);
+    say('Saved.');
   };
   // A new look is safe to try at once. Nothing else changes.
   const tryLook = async (look) => {
@@ -53,25 +56,30 @@ function ShopDetails() {
     <div class="two"><${Text} label="Shop name" value=${form.name} onInput=${set('name')} required />
       <${Text} label="Phone" value=${form.phone} onInput=${set('phone')} /></div>
     <${Text} label="Address" value=${form.address} onInput=${set('address')} />
-    <${Text} label="Last line" value=${form.thanks} onInput=${set('thanks')} />
+    <${Text} label="Last line" value=${form.thanks} onInput=${set('thanks')} hint="A kind word. The return rule prints by itself, above this line." />
     <h3>Rules</h3>
     <div class="two">
       <${Text} label="Discount without a manager, %" type="number" value=${form.discountLimit} onInput=${number('discountLimit')} />
-      <${Text} label="Days to exchange" type="number" value=${form.exchangeDays} onInput=${number('exchangeDays')} />
       <${Text} label="Warn when this many are left" type="number" value=${form.lowAt} onInput=${number('lowAt')} />
       <${Text} label="Tax inside the price, %" type="number" value=${form.tax} onInput=${number('tax')} />
       <${Select} label="Round cash down to" value=${String(form.cashStep)} onChange=${number('cashStep')}
-        options=${[['1', 'No rounding'], ['50', '50 Ks'], ['100', '100 Ks']]} />
+        options=${ROUNDING} />
     </div>
     <div class="field"><span>Payments we take</span><div class="pick small">
       ${['cash', 'kbz', 'wave', 'card'].map((w) => html`<button type="button" aria-pressed=${form.ways.includes(w)} onClick=${() => flip(w)}>${WAYS[w]}</button>`)}
     </div></div>
+    <h3>When something comes back</h3>
+    <div class="two"><div class="field"><span>The customer can get</span><${Pick} small label="Returns" value=${form.refunds} onPick=${set('refunds')}
+        options=${[['money', 'Money back'], ['exchange', 'Exchange only']]} /></div>
+      <${Text} label="Within how many days" type="number" value=${form.exchangeDays} onInput=${number('exchangeDays')} /></div>
+    <p class="quiet">On the receipt: ${rules.returnWords(form)}</p>
     <h3>Member levels</h3>
     ${form.levels.map((level, i) => html`<div class="three">
       <${Text} label="Name" value=${level.name} onInput=${(name) => setLevel(i, { name })} />
       <${Money} label="After spending" value=${level.from} onInput=${(from) => setLevel(i, { from })} />
       <${Text} label="Discount, %" type="number" value=${level.percent} onInput=${(p) => setLevel(i, { percent: Math.min(100, Math.max(0, Math.floor(p))) })} />
     </div>`)}
+    <div class="row"><button type="button" class="second" onClick=${() => set('levels')([...form.levels, { name: '', from: 0, percent: 0 }])}>Add a level</button><span class="quiet">Empty a name to take that level away.</span></div>
     <div class="row end"><button class="main">Save changes</button></div>
   </form>`;
 }
@@ -95,24 +103,13 @@ function ItemForm({ item, onClose }) {
   const own = Object.values(shop.variants).filter((v) => v.product === item?.id);
   const [id] = useState(item?.id ?? crypto.randomUUID().slice(0, 8));
   const [form, setForm] = useState(item ?? { name: '', group: '', price: 0, salePrice: 0, active: true });
-  const [garment, setGarment] = useState('tee');
-  const [sizes, setSizes] = useState('S, M, L, XL');
-  const [picked, setPicked] = useState([]);
+  const [kind, setKind] = useState({ garment: 'tee', colours: [], sizes: 'S, M, L, XL' });
   const set = (key) => (value) => setForm({ ...form, [key]: value });
   const groups = [...new Set(Object.values(shop.products).map((p) => p.group))];
-  const colours = GARMENTS[garment].colours;
 
-  function newVariants() {
-    const names = [...new Set(sizes.split(',').map((s) => s.trim()).filter(Boolean))];
-    const start = Object.values(shop.variants).reduce((top, v) => Math.max(top, Number(v.code) || 0), 2100000);
-    return picked.flatMap((colour, c) => names.map((size, s) => ({
-      id: variantId(id, colour, size), colour, size, active: true, photo: photoOf(garment, colour),
-      colourName: COLOURS[colour][0], hex: COLOURS[colour][1], code: String(start + 1 + c * names.length + s),
-    })));
-  }
   const save = async (event) => {
     event.preventDefault();
-    if (!(await act(rules.product, { ...form, id, variants: item ? own : newVariants() }))) return;
+    if (!(await act(rules.product, { ...form, id, variants: item ? own : variantsOf(shop, { id, ...kind }) }))) return;
     say(item ? 'Saved.' : 'Added. Order or count it to put pieces in stock.');
     onClose();
   };
@@ -122,11 +119,7 @@ function ItemForm({ item, onClose }) {
     <datalist id="groups">${groups.map((g) => html`<option value=${g} />`)}</datalist>
     <div class="two"><${Money} label="Price" value=${form.price} onInput=${set('price')} />
       <${Money} label="Sale price" value=${form.salePrice} onInput=${set('salePrice')} hint="Leave empty for no sale." /></div>
-    ${!item && html`
-      <${Select} label="Photo" value=${garment} onChange=${(g) => { setGarment(g); setPicked([]); }} options=${Object.keys(GARMENTS).map((g) => [g, g[0].toUpperCase() + g.slice(1)])} />
-      <div class="colours" role="group" aria-label="Colours">${colours.map((c) => html`<button type="button" aria-pressed=${picked.includes(c)}
-        onClick=${() => setPicked(picked.includes(c) ? picked.filter((x) => x !== c) : [...picked, c])}><${Photo} of=${photoOf(garment, c)} /><span>${COLOURS[c][0]}</span></button>`)}</div>
-      <${Text} label="Sizes" value=${sizes} onInput=${setSizes} hint="Put a comma between them." />`}
+    ${!item && html`<${ColoursAndSizes} value=${kind} onChange=${(changes) => setKind({ ...kind, ...changes })} />`}
     ${item && html`<label class="check"><input type="checkbox" checked=${form.active} onChange=${(e) => set('active')(e.target.checked)} /> Show it on the Sell screen</label>`}
     <div class="row end"><button class="main">Save item</button></div></form><//>`;
 }
@@ -173,19 +166,19 @@ function Data() {
     try {
       const records = fromBackup(await file.text());
       const about = `“${file.name}” is complete. It has ${format(records.length)} records, the last from ${fullDate(records.at(-1).at)}.`;
-      setWaiting({ title: 'Replace everything?', records, text: `${about} Everything here will be replaced with it.` });
+      setWaiting({ title: 'Replace everything?', records, seen: log.last, text: `${about} Everything here will be replaced with it.` });
     } catch (error) {
       say(error.message, 'bad');
     }
   }
-  const sample = () => setWaiting({ title: 'Start again?', records: sampleRecords(SHOPS[name]), text: 'Everything you did here will be replaced with fresh sample data.' });
+  const sample = () => setWaiting({ title: 'Start again?', seen: log.last, records: sampleRecords(SHOPS[name]), text: 'Everything you did here will be replaced with fresh sample data.' });
   async function replace() {
     try {
-      await log.replaceWith(waiting.records);
+      await log.replaceWith(waiting.records, waiting.seen);
     } catch (error) {
       console.error(error);
       setWaiting(null);
-      return say('This could not be opened. Nothing was changed.', 'bad');
+      return say(error instanceof rules.NotAllowed ? error.message : 'This could not be opened. Nothing was changed.', 'bad');
     }
     startOver(name);
   }

@@ -11,6 +11,7 @@ export const ACCOUNTS = {
   bank: { name: 'Bank', kind: 'asset' },
   stock: { name: 'Stock', kind: 'asset' },
   suppliers: { name: 'Owed to suppliers', kind: 'debt' },
+  // Set asides, and wallet money for a bill that is not finished yet.
   deposits: { name: 'Customer deposits', kind: 'debt' },
   tax: { name: 'Tax to pay', kind: 'debt' },
   owner: { name: 'Owner money', kind: 'own' },

@@ -14,6 +14,12 @@ export function format(amount) {
 export const plainDigits = (text) =>
   String(text ?? '').replace(/[၀-၉]/g, (digit) => digit.charCodeAt(0) - 0x1040).replace(/\D/g, '');
 
+// "-50,000" and "5k" are not amounts. It is better to ask again than to guess what they mean.
+export function isMoneyText(text) {
+  const plain = String(text ?? '').replace(/[,\s]/g, '');
+  return /^[\d၀-၉]*(\.[\d၀-၉]{0,2})?$/.test(plain) || /^[\d၀-၉]{1,3}(\.[\d၀-၉]{3})+$/.test(plain);
+}
+
 // Reads kyats the way people type them: 45,600 or 45.600 or 45,600.00. Kyats have no decimals, so those are left out.
 export function typedMoney(text) {
   const plain = String(text ?? '').replace(/[,\s]/g, '');

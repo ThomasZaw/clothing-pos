@@ -1,8 +1,8 @@
 import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { format } from '../engine/money.js';
-import { Field, Ks, Money, Pick, Sheet } from './parts.js';
-import { WAYS } from './receipt.js';
+import { Field, Icon, Ks, Money, Pick, Sheet } from './parts.js';
+import { Slip, WAYS } from './receipt.js';
 import { newCart, useShop } from './store.js';
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -14,6 +14,7 @@ export function SetAside({ total, onClose }) {
   const [amount, setAmount] = useState(Math.ceil(total / 5 / 1000) * 1000);
   const [way, setWay] = useState(shop.settings.ways[0]);
   const [until, setUntil] = useState(dateText(Date.now() + 2 * WEEK));
+  const [doneId, setDoneId] = useState(null);
   const customer = shop.customers[cart.customer];
 
   async function save(event) {
@@ -21,9 +22,17 @@ export function SetAside({ total, onClose }) {
     const collectBy = new Date(`${until}T18:00`).getTime();
     const { customer: who, lines, off } = cart;
     if (!(await act(rules.aside, { customer: who, lines, off, payments: [{ way, amount }], collectBy, shown: total }, cart.id))) return;
+    setDoneId(cart.id);
     setCart(newCart());
     say(`Kept for ${customer.name}.`);
-    onClose();
+  }
+  const done = shop.asides[doneId];
+  if (done) {
+    return html`<${Sheet} title=${`Set aside, ${done.no}`} onClose=${onClose}>
+      <p>Write ${done.no} on the bag, and give this paper to the customer.</p>
+      <${Slip} shop=${shop} item=${done} />
+      <div class="row end"><button class="second" onClick=${() => print()}><${Icon} name="print" /> Print</button>
+        <button class="main" onClick=${onClose}>Done</button></div><//>`;
   }
   if (!customer) {
     return html`<${Sheet} title="Set aside" onClose=${onClose}>

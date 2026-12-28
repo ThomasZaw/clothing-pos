@@ -49,6 +49,10 @@ function App() {
     document.querySelector('meta[name=theme-color]').content = colour.trim();
   }, [look, name]);
 
+  // The owner can switch a person off while they are signed in here.
+  const isMissing = me && !shop.staff[me]?.active;
+  useEffect(() => void (isMissing && setMe(null)), [isMissing]);
+
   // An open till is an open drawer. It locks itself when nobody touches it.
   useEffect(() => {
     let timer;
@@ -91,9 +95,11 @@ function Lock() {
 async function start() {
   const root = document.querySelector('#app');
   const wanted = new URLSearchParams(location.search).get('shop');
-  const name = SHOPS[wanted] ? wanted : 'hnin-lane';
+  // "mine" is the real shop from start.html. It never gets sample data.
+  const name = SHOPS[wanted] || wanted === 'mine' ? wanted : 'hnin-lane';
   try {
     const log = await openShop(`zx-pos-${name}`, () => startOver(name));
+    if (log.isEmpty() && !SHOPS[name]) return location.replace('start.html');
     if (log.isEmpty()) await log.begin(sampleRecords(SHOPS[name]));
     // Ask the browser not to clean up our records when the disk is full.
     navigator.storage?.persist?.();

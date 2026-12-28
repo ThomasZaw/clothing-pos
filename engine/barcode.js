@@ -15,7 +15,7 @@ const END = 106;
 export const isBarcode = (text) => /^[ -~]+$/.test(text ?? '');
 
 export function barcodeWidths(text) {
-  if (!isBarcode(text)) throw new Error('A barcode can only hold plain letters and numbers.');
+  if (!isBarcode(text)) throw new Error('A barcode can only hold plain letters, numbers and signs from an English keyboard.');
   const values = [...text].map((letter) => letter.charCodeAt(0) - 32);
   const check = values.reduce((total, value, i) => total + value * (i + 1), START) % 103;
   return [START, ...values, check, END].map((value) => PATTERNS[value]).join('');

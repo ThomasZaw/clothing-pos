@@ -2,7 +2,8 @@
 // items: [garment, name, group, price, cost]. ages: true uses children's sizes.
 
 const EVERY_WAY = ['cash', 'kbz', 'wave', 'card'];
-const common = { tax: 0, cashStep: 50, ways: EVERY_WAY, discountLimit: 10, exchangeDays: 7, lowAt: 2 };
+// refunds: 'money' or 'exchange'. The receipt prints the return rule from it, so thanks is only for a kind word.
+const common = { tax: 0, cashStep: 50, ways: EVERY_WAY, discountLimit: 10, refunds: 'money', exchangeDays: 7, lowAt: 2 };
 
 export const SHOPS = {
   'hnin-lane': {
@@ -14,7 +15,7 @@ export const SHOPS = {
       look: 'paper',
       address: '14 Bo Yar Nyunt Street, Dagon, Yangon',
       phone: '09 770 001 414',
-      thanks: 'Exchange within 7 days, with the tag on.',
+      thanks: 'Please leave the tag on until you are sure.',
       levels: [
         { name: 'Linen', from: 500000, percent: 5 },
         { name: 'Silk', from: 1500000, percent: 10 },
@@ -44,7 +45,7 @@ export const SHOPS = {
       look: 'rail',
       address: '19th Street, Latha, Yangon',
       phone: '09 770 001 919',
-      thanks: 'Worn once is yours forever. Unworn, swap it in 7 days.',
+      thanks: 'Worn once is yours forever.',
       levels: [{ name: 'Regular', from: 400000, percent: 5 }],
     },
     items: [
@@ -68,7 +69,7 @@ export const SHOPS = {
       look: 'tiles',
       address: '7 Inya Road, Kamayut, Yangon',
       phone: '09 770 001 777',
-      thanks: 'They grow fast. Swap the size within 14 days.',
+      thanks: 'They grow fast. See you soon.',
       exchangeDays: 14,
       levels: [{ name: 'Family', from: 300000, percent: 8 }],
     },
@@ -122,7 +123,8 @@ export const SHOPS = {
       look: 'scan',
       address: 'Hall 3, Aung Mingalar Road, Mingaladon, Yangon',
       phone: '09 770 001 048',
-      thanks: 'No cash back. Exchange within 3 days.',
+      thanks: 'Thank you. Keep this paper.',
+      refunds: 'exchange',
       exchangeDays: 3,
       tax: 5,
       levels: [{ name: 'Trade', from: 2000000, percent: 7 }],

@@ -39,13 +39,14 @@ export function Pay({ onClose }) {
 }
 
 function Take({ bill, due, onBack, onDone, onRefused }) {
-  const { shop, cart, act, setCart, sure } = useShop();
+  const { shop, act, setCart, sure, say } = useShop();
   const { ways, cashStep } = shop.settings;
   const [way, setWay] = useState(ways[0]);
-  // Money already taken stays with the bill, so a reload does not ask the customer for it again.
-  const parts = cart.parts ?? [];
+  // Wallet money that is already in the books for this bill. A reload does not ask the customer for it again.
+  const parts = rules.partsOf(shop, bill.bill);
   const [given, setGiven] = useState(0);
-  const [amount, setAmount] = useState(0);
+  // null: nobody typed yet, so it is the whole rest. A typed 0 is a 0.
+  const [amount, setAmount] = useState(null);
   const [ref, setRef] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -54,13 +55,12 @@ function Take({ bill, due, onBack, onDone, onRefused }) {
   const tooMuch = parts.length > 0 && taken > due;
   const left = tooMuch ? 0 : Math.abs(due) - taken;
   const isCash = way === 'cash';
-  const now = isCash ? { way, given } : { way, amount: amount || left, ref: ref.trim() };
+  const now = isCash ? { way, given } : { way, amount: amount ?? left, ref: ref.trim() };
   const result = settle(left, isCash ? [{ way, given }] : [{ way, amount: now.amount }], cashStep);
   const cashDue = roundDown(left, cashStep);
-  const refs = [...shop.sales.values()].flatMap((s) => s.payments.map((p) => p.ref)).filter(Boolean);
-  const isUsed = !isCash && ref.trim() && refs.includes(ref.trim());
+  const isUsed = !isCash && shop.refs.has(ref.trim());
 
-  const ready = !tooMuch && (giveBack || (isCash ? given >= cashDue : now.amount <= left));
+  const ready = !tooMuch && (giveBack || !left || (isCash ? given >= cashDue : now.amount > 0 && now.amount <= left));
 
   async function finish(payments) {
     if (busy) return;
@@ -71,19 +71,24 @@ function Take({ bill, due, onBack, onDone, onRefused }) {
     setCart(newCart());
     onDone(id);
   }
-  function add() {
+  async function add() {
     // Enter also comes here, and it does not know that the button is off.
     if (!ready) return;
     if (giveBack) return finish([{ way, ref: ref.trim() }]);
-    if (result.ok) return finish([...parts, ...(left ? [now] : [])]);
-    setCart({ parts: [...parts, now] });
-    setAmount(0);
+    if (result.ok) return finish(left ? [now] : []);
+    if (busy) return;
+    setBusy(true);
+    const isIn = await act(rules.part, { cart: bill, ...now, shown: left });
+    setBusy(false);
+    if (!isIn) return onRefused();
+    say(`${WAYS[way]} ${format(now.amount)} Ks is in the books. Now the rest.`);
+    setAmount(null);
     setRef('');
     setWay(ways.find((w) => w !== way) ?? way);
   }
   async function takeOff(part) {
-    const text = `Give the ${format(part.amount)} Ks back in ${WAYS[part.way]} first. Then this bill forgets it.`;
-    if (await sure('Take this money off?', text, 'I gave it back')) setCart({ parts: parts.filter((p) => p !== part) });
+    const text = `Give the ${format(part.amount)} Ks back in ${WAYS[part.way]} first. Then it leaves the books and this bill. Money out of a wallet needs the owner.`;
+    if (await sure('Take this money off?', text, 'I gave it back')) await act(rules.partBack, { bill: bill.bill, part: part.part });
   }
   const type = (digits) => setGiven((old) => Math.min(99999999, Number(`${old}${digits}`)));
 
@@ -104,6 +109,7 @@ function Take({ bill, due, onBack, onDone, onRefused }) {
     if (tooMuch) return `${format(taken - Math.max(0, due))} Ks too much is in`;
     if (giveBack) return `Give back ${format(isCash ? cashDue : left)} Ks`;
     if (isCash) return ready ? 'Take the cash' : `${format(cashDue - given)} Ks to go`;
+    if (left && !now.amount) return 'Enter the amount';
     if (now.amount < left) return `Take ${format(now.amount)} Ks, then the rest`;
     return `I see it in ${WAYS[way]}`;
   };
@@ -113,6 +119,7 @@ function Take({ bill, due, onBack, onDone, onRefused }) {
     <div class="take-main" tabindex="-1" autofocus>
       <p class="take-label">${giveBack ? 'Give back' : parts.length ? 'Still to pay' : 'To pay'}</p>
       <p class="take-due"><${Ks} of=${isCash ? cashDue : left} /></p>
+      ${isCash && cashDue !== left && html`<p class="quiet">${format(left)} Ks, rounded down to ${cashStep} Ks because it is cash.</p>`}
       ${parts.map((p) => html`<p class="quiet">${WAYS[p.way]} ${format(p.amount)} Ks is in.
         <button class="plain" onClick=${() => takeOff(p)}>Take it off</button></p>`)}
       <${Pick} label="How" value=${way} onPick=${setWay} options=${ways.map((w) => [w, WAYS[w]])} />
@@ -134,7 +141,7 @@ function Take({ bill, due, onBack, onDone, onRefused }) {
           </div>
         </div>`}
       ${!isCash && html`<div class="wallet">
-        ${!giveBack && html`<${Money} label=${`Amount in ${WAYS[way]}`} value=${amount || left} onInput=${setAmount}
+        ${!giveBack && html`<${Money} label=${`Amount in ${WAYS[way]}`} value=${amount ?? left} onInput=${setAmount}
           hint="Type less if the customer pays the rest another way." />`}
         <${Text} label="Last numbers of the transaction" value=${ref} onInput=${setRef} inputmode="numeric" maxlength="12"
           hint=${isUsed ? 'This number was used on another sale. Check it again.' : 'Look at the shop’s own phone, not the customer’s screen.'} />

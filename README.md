@@ -13,6 +13,8 @@ npm start
 Open http://localhost:8080 and choose a shop. PINs: owner **1111**, manager **2222**, cashier **3333**.
 Each sample shop has ten weeks of sales in it. Break anything you like, then use *Setup, Backup, Start again*.
 
+For a real shop, choose **Start your own shop** on the first page. It asks for the name, the owner's PIN, the look, tax, rounding, payments, the money you have and the first clothes. No sample sales or money go into it.
+
 ## Five shops, one engine
 
 | | |
@@ -25,11 +27,21 @@ The look is one word in [shops/index.js](shops/index.js). You can also change it
 ## What it does
 
 - **Sell:** colours and sizes with pieces left, barcode scanner, discounts, hold, set aside with a deposit
-- **Pay:** cash with change, KBZPay, WavePay, card, or a mix of them
-- **Bring back:** return and exchange from the old receipt, at the price the customer really paid
+- **Pay:** cash with change, KBZPay, WavePay, card, or a mix of them. Each part is in the books at once
+- **Bring back:** return and exchange from the old receipt, at the price the customer really paid. Each shop chooses money back or exchange only, and the receipt prints that rule
 - **Stock:** shop floor and storeroom, counting, damage, history of every piece, printed tags
 - **Buy:** orders that start from what is low, part deliveries, transport cost, supplier debts
-- **Money:** day close with a note count, costs, profit, what we own, what sells, what is asleep
+- **Money:** day close with a note count, costs, tax, what we own, what sells, what is asleep. Profit for today, a month or any two dates
+
+## Who may do what
+
+| | |
+|---|---|
+| **Cashier** | Sell, take payments, exchange within the days the shop allows, set aside, add a customer, open the day, close it when the drawer is right, move pieces between storeroom and shop floor |
+| **Manager** | Also big discounts, giving money back from the drawer, late returns, damaged pieces, missing pieces, counting, buying, costs from the drawer, a day that does not add up, changes to a customer |
+| **Owner** | Everything. Only the owner sees profit, the wallets and bank, and what the shop is worth. Money out of a wallet or the bank, tax, staff and settings need the owner |
+
+When somebody may not do a thing at the counter, the till asks for the PIN of a person who may. Moving pieces is open to cashiers on purpose. In a small shop they fill the shelves.
 
 ## How it works
 
@@ -38,7 +50,7 @@ Every action is one record in a list, and records are never edited. Stock, money
 ```
 ui/       screens        ask a question, show the answer
 engine/   the rules      check, then make one record
-shops/    five samples   names, prices, settings
+shops/    five samples   names, prices, settings, and new.js for a real shop
 styles/   the looks      base, sell, and one block for each shop
 ```
 
@@ -52,7 +64,9 @@ Start with these three files:
 
 ## Make it yours
 
-Copy one shop in `shops/index.js`, then change its name, prices and settings. Garment photos live in `photos/` as `shirt-sky.webp`.
+To use it, open `start.html` and fill in the form. You don't need to change any code.
+To make another sample, copy one shop in `shops/index.js`, then change its name, prices and settings. It gets ten weeks of invented sales.
+Garment photos live in `photos/` as `shirt-sky.webp`, and `shops/garments.js` lists them.
 After you add a file, run `node tools/files.js` so it also works offline.
 
 ## Test it
@@ -67,7 +81,7 @@ Another opens the same shop in two windows, with a small stand-in for the browse
 ## Know this before a real shop uses it
 
 - The data lives in one browser on one computer. Save a backup every day, and look that the file is really there. For two tills you need a server.
-- PINs stop mistakes, not thieves. A manager does not see profit, the bank or what the shop is worth, but the file on the computer holds everything.
+- PINs stop mistakes, not thieves. A manager does not see profit, the bank or what the shop is worth, but the records on the computer and the backup file hold everything, the PINs too.
 - It does not connect to KBZPay or WavePay. Look at the shop's own phone before you say yes.
 
 ## Licence

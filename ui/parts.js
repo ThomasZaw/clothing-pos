@@ -1,5 +1,5 @@
 import { html, useEffect, useRef, useState } from '../vendor/preact-htm.js';
-import { format, plainDigits, typedMoney } from '../engine/money.js';
+import { format, isMoneyText, plainDigits, typedMoney } from '../engine/money.js';
 import { ICONS } from './icons.js';
 
 export const cx = (...names) => names.filter(Boolean).join(' ');
@@ -55,16 +55,26 @@ export function Text({ label, value, onInput, hint, ...rest }) {
   <//>`;
 }
 
+const NO_AMOUNT = 'Type only the amount, like 45,600.';
+
 // Shows 45,600 while the value stays a plain number. Give blank=${null} where an empty field must not mean zero.
 export function Money({ label, value, onInput, hint, blank = 0, ...rest }) {
   const [text, setText] = useState('');
-  const read = (e) => { setText(e.target.value); onInput(plainDigits(e.target.value) ? typedMoney(e.target.value) : blank); };
+  const isWrong = !isMoneyText(text);
+  const read = (e) => {
+    const typed = e.target.value;
+    // A minus or a letter is not guessed away. The field stays empty for the form until it is an amount.
+    e.target.setCustomValidity(isMoneyText(typed) ? '' : NO_AMOUNT);
+    setText(typed);
+    onInput(isMoneyText(typed) && plainDigits(typed) ? typedMoney(typed) : blank);
+  };
   const zero = value === 0 && blank === null ? '0' : '';
   // While someone types 45,600.00 the dot has to stay, or the next zero would make it ten times more.
-  const shown = text.includes('.') && typedMoney(text) === value ? text : value ? format(value) : zero;
-  return html`<${Field} label=${label} hint=${hint}>
-    <input inputmode="numeric" class="number" value=${shown} placeholder=${blank === null ? '' : '0'}
-      onInput=${read} onBlur=${() => setText('')} autocomplete="off" ...${rest} />
+  const isDotted = text.includes('.') && typedMoney(text) === value;
+  const shown = isWrong || isDotted ? text : value ? format(value) : zero;
+  return html`<${Field} label=${label} hint=${isWrong ? html`<b class="alert" role="alert">${NO_AMOUNT}</b>` : hint}>
+    <input inputmode="numeric" class="number" value=${shown} placeholder=${blank === null ? '' : '0'} aria-invalid=${isWrong}
+      onInput=${read} onBlur=${() => isWrong || setText('')} autocomplete="off" ...${rest} />
   <//>`;
 }
 

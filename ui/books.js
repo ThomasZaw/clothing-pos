@@ -2,9 +2,9 @@ import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { ACCOUNTS, EXPENSES, POCKETS } from '../engine/ledger.js';
 import { format, sum } from '../engine/money.js';
-import { bestSellers, byDay, counts, daysBack, owned, profit, sellThrough, sleeping } from '../engine/reports.js';
+import { bestSellers, byDay, counts, owned, periodOf, PERIODS, profit, sellThrough, sleeping, startOfDay, tradingDay } from '../engine/reports.js';
 import { balance, openDay } from '../engine/state.js';
-import { clock, cx, dayName, Empty, Ks, Money, NOTES, Photo, Pick, Select, Sheet, Text } from './parts.js';
+import { clock, cx, dayName, Empty, Field, fullDate, Ks, many, Money, NOTES, Photo, Pick, Select, Sheet, Text } from './parts.js';
 import { useShop } from './store.js';
 
 const VIEWS = [['today', 'Today'], ['profit', 'Profit'], ['own', 'What we own'], ['best', 'What sells']];
@@ -28,22 +28,29 @@ function Today() {
   const { shop, act, allowed } = useShop();
   const [sheet, setSheet] = useState(null);
   const day = openDay(shop);
-  const period = daysBack(1);
+  const period = periodOf('today');
   const seen = allowed('reports');
   const isOwner = allowed('profit');
-  const ownersOnly = ['transfer', 'checkPocket', 'start'];
+  const ownersOnly = ['transfer', 'checkPocket', 'start', 'payTax'];
   const now = profit(shop, period);
   const { sales, average, pieces } = counts(shop, period);
   const [limit, setLimit] = useState(40);
-  const moves = shop.journal.filter((j) => j.at >= period.from && (isOwner || !ownersOnly.includes(j.type))).reverse();
+  // What left the bank or a wallet is not for a manager. Money from customers is, because it is on the receipts too.
+  const leftBank = (j) => j.entries.some((e) => POCKETS.includes(e.account) && e.account !== 'cash' && e.amount < 0);
+  const moves = shop.journal.filter((j) => j.at >= period.from && (isOwner || !(ownersOnly.includes(j.type) || leftBank(j)))).reverse();
+  const isOvernight = day && day.openedAt < period.from;
+  const sinceOpen = isOvernight && tradingDay(day);
+  const taxOwed = -balance(shop, 'tax');
   return html`
     ${!day && html`<div class="notice"><p>The day is closed. Open it to start selling.</p>
       <button class="main" onClick=${() => act(rules.open)}>Open the day</button></div>`}
+    ${isOvernight && html`<div class="notice"><p>This day is still open since ${dayName(day.openedAt)}, ${clock(day.openedAt)}.
+      ${seen && html` It has <b><${Ks} of=${profit(shop, sinceOpen).sales} /></b> from ${many(counts(shop, sinceOpen).sales, 'sale')}. The numbers below are only from after midnight.`} Close it when you count the drawer.</p></div>`}
     ${seen && html`<p class="figure"><${Ks} of=${now.sales} /></p>
       <p class="quiet">sold today, after returns${shop.settings.tax > 0 && ' and without tax'}.
         ${isOwner && html` <b><${Ks} of=${now.gross} /></b> of it is profit before rent and wages.`}</p>`}
-    <div class="facts"><p><b>${sales}</b> sales</p><p><b>${pieces}</b> pieces</p>
-      ${seen && html`<p><b><${Ks} of=${average} /></b> each on average</p>`}</div>
+    <div class="facts"><p><b>${sales}</b> ${sales === 1 ? 'sale' : 'sales'}</p><p><b>${pieces}</b> ${pieces === 1 ? 'piece' : 'pieces'}</p>
+      ${seen && html`<p><b><${Ks} of=${average} /></b> a sale on average, after returns</p>`}</div>
     ${seen && html`<dl class="places">
       <div><dt>In the drawer</dt><dd><${Ks} of=${balance(shop, 'cash')} /></dd></div>
       ${isOwner && html`<div><dt>Wallets, card and bank</dt><dd><${Ks} of=${sum(['kbz', 'wave', 'card', 'bank'], (id) => balance(shop, id))} /></dd></div>`}
@@ -55,6 +62,7 @@ function Today() {
       ${allowed('expense') && html`<button class="second" onClick=${() => setSheet('expense')}>Add a cost</button>`}
       ${allowed('money') && html`<button class="second" onClick=${() => setSheet('transfer')}>Move money</button>`}
       ${allowed('money') && html`<button class="second" onClick=${() => setSheet('check')}>Check a wallet</button>`}
+      ${allowed('money') && taxOwed > 0 && html`<button class="second" onClick=${() => setSheet('tax')}>Pay tax</button>`}
     </div>
     ${seen && html`<h3>Today’s money book</h3>
       <ul class="list">${moves.slice(0, limit).map((m) => html`<${Movement} key=${m.id} move=${m} />`)}</ul>
@@ -63,11 +71,13 @@ function Today() {
     ${sheet === 'close' && html`<${CloseDay} day=${day} onClose=${() => setSheet(null)} />`}
     ${sheet === 'expense' && html`<${AddCost} onClose=${() => setSheet(null)} />`}
     ${sheet === 'transfer' && html`<${MoveMoney} onClose=${() => setSheet(null)} />`}
-    ${sheet === 'check' && html`<${CheckWallet} onClose=${() => setSheet(null)} />`}`;
+    ${sheet === 'check' && html`<${CheckWallet} onClose=${() => setSheet(null)} />`}
+    ${sheet === 'tax' && html`<${PayTax} onClose=${() => setSheet(null)} />`}`;
 }
 
 const TITLES = { sale: 'Sale', receive: 'Goods arrived', expense: 'Cost', transfer: 'Money moved', close: 'Day closed',
   paySupplier: 'Paid supplier', count: 'Stock count', damage: 'Damaged stock', aside: 'Set aside, first payment',
+  part: 'Part payment for a bill', partBack: 'Part payment given back', payTax: 'Tax paid',
   asidePay: 'Set aside, payment', asideCancel: 'Set aside cancelled', checkPocket: 'Wallet checked', start: 'Shop started', sendBack: 'Sent back to supplier' };
 
 function Movement({ move }) {
@@ -95,20 +105,28 @@ function CloseDay({ day: today, onClose }) {
   const [step, setStep] = useState('count');
   const [id] = useState(crypto.randomUUID());
   const counted = small + sum(NOTES, (n) => n * (notes[n] ?? 0));
-  const expected = balance(shop, 'cash');
+  // The number the records had when the counting began. The rule refuses if money moved since then.
+  const [expected, setExpected] = useState(balance(shop, 'cash'));
   const difference = counted - expected;
+  const open = Object.values(shop.bills).filter((b) => b.parts.length);
   // A cashier counts without knowing the answer.
   const sees = allowed('reports');
   const toBank = Math.max(0, counted - keep);
 
   async function save() {
-    if (!(await act(rules.close, { day: day.id, counted, notes, note, toBank }, id))) return;
+    if (!(await act(rules.close, { day: day.id, counted, notes, note, toBank, shown: expected }, id))) {
+      // Somebody sold while we counted. The next count starts from the new number.
+      if (balance(shop, 'cash') === expected) return;
+      setExpected(balance(shop, 'cash'));
+      return setStep('count');
+    }
     say('The day is closed. Good work.');
     onClose();
   }
   return html`<${Sheet} title="Close the day" onClose=${onClose}>
     ${step === 'count' ? html`
       <p class="quiet">Opened ${dayName(day.openedAt)}, ${clock(day.openedAt)}. Count every note in the drawer.</p>
+      ${open.length > 0 && html`<p class="notice">${many(open.length, 'bill')} with wallet money in ${open.length === 1 ? 'is' : 'are'} not finished. ${open.length === 1 ? 'It stays' : 'They stay'} on hold, and the money is safe in the books.</p>`}
       <div class="note-list">${NOTES.map((n) => html`<label><span>${format(n)}</span>
         <input type="number" inputmode="numeric" min="0" value=${notes[n] ?? ''} placeholder="0"
           onInput=${(e) => setNotes({ ...notes, [n]: Math.max(0, Math.floor(e.target.value)) })} />
@@ -118,6 +136,7 @@ function CloseDay({ day: today, onClose }) {
       <div class="row end"><button class="main" onClick=${() => setStep('check')}>Compare</button></div>`
     : html`
       <p>You counted <b><${Ks} of=${counted} /></b>.${sees && html` The records say <b><${Ks} of=${expected} /></b>.`}</p>
+      ${sees && html`<p class="quiet">Since it opened: ${many(counts(shop, tradingDay(day)).sales, 'sale')}, <${Ks} of=${profit(shop, tradingDay(day)).sales} /> after returns.</p>`}
       ${sees && html`<p class=${cx('figure', difference < 0 && 'alert')}>${difference ? html`<${Ks} of=${difference} />` : 'It matches'}</p>`}
       ${(!sees || difference !== 0) && html`<${Text} label=${sees ? 'What may have happened?' : 'Anything the manager should know?'} value=${note} onInput=${setNote} />`}
       <${Money} label="Leave in the drawer for tomorrow" value=${keep} onInput=${setKeep} hint=${`${format(toBank)} Ks goes to the bank.`} />
@@ -128,13 +147,20 @@ function CloseDay({ day: today, onClose }) {
 
 const pocketNames = (list) => list.map((id) => [id, ACCOUNTS[id].name]);
 
+// What a pocket has after this. Only the owner may see that for the bank and the wallets.
+const leaves = (shop, sees, from, amount) =>
+  (from === 'cash' || sees) && POCKETS.includes(from) ? ` ${format(balance(shop, from) - amount)} Ks stays in ${ACCOUNTS[from].name}.` : '';
+
 function AddCost({ onClose }) {
-  const { act, say } = useShop();
+  const { shop, act, say, sure, allowed } = useShop();
   const [form, setForm] = useState({ kind: 'transport', amount: 0, from: 'cash', note: '' });
   const [id] = useState(crypto.randomUUID());
   const set = (key) => (value) => setForm({ ...form, [key]: value });
   const save = async (event) => {
     event.preventDefault();
+    if (!form.amount) return say('Enter the amount.', 'bad');
+    const text = `${format(form.amount)} Ks for ${ACCOUNTS[form.kind].name}, from ${ACCOUNTS[form.from].name}.${leaves(shop, allowed('money'), form.from, form.amount)} This cannot be undone.`;
+    if (!(await sure('Save this cost?', text, 'Save it'))) return;
     if (!(await act(rules.expense, form, id))) return;
     say('Cost saved.');
     onClose();
@@ -142,19 +168,23 @@ function AddCost({ onClose }) {
   return html`<${Sheet} title="Add a cost" onClose=${onClose}><form class="stack" onSubmit=${save}>
     <${Money} label="Amount" value=${form.amount} onInput=${set('amount')} autofocus />
     <${Select} label="What for" value=${form.kind} onChange=${set('kind')} options=${pocketNames(EXPENSES)} />
-    <${Select} label="Paid from" value=${form.from} onChange=${set('from')} options=${pocketNames(POCKETS)} />
+    <${Select} label="Paid from" value=${form.from} onChange=${set('from')} options=${pocketNames(rules.spendingPockets(shop))} />
+    ${form.from !== 'cash' && !allowed('money') && html`<p class="quiet">Money from the bank or a wallet needs the owner’s PIN.</p>`}
     <${Text} label="Note" value=${form.note} onInput=${set('note')} />
     <div class="row end"><button class="main">Save cost</button></div></form><//>`;
 }
 
 function MoveMoney({ onClose }) {
-  const { act, say } = useShop();
+  const { shop, act, say, sure } = useShop();
   const [form, setForm] = useState({ from: 'kbz', to: 'bank', amount: 0, fee: 0, note: '' });
   const [id] = useState(crypto.randomUUID());
   const set = (key) => (value) => setForm({ ...form, [key]: value });
   const places = pocketNames([...POCKETS, 'owner']);
   const save = async (event) => {
     event.preventDefault();
+    if (!form.amount) return say('Enter the amount.', 'bad');
+    const text = `${format(form.amount)} Ks from ${ACCOUNTS[form.from].name} to ${ACCOUNTS[form.to].name}${form.fee ? `, and ${format(form.fee)} Ks fee` : ''}.${leaves(shop, true, form.from, form.amount + form.fee)} This cannot be undone.`;
+    if (!(await sure('Move this money?', text, 'Move it'))) return;
     if (!(await act(rules.transfer, form, id))) return;
     say('Money moved.');
     onClose();
@@ -169,45 +199,87 @@ function MoveMoney({ onClose }) {
 }
 
 function CheckWallet({ onClose }) {
-  const { shop, act, say } = useShop();
-  const [pocket, setPocket] = useState('kbz');
+  const { shop, act, say, sure } = useShop();
+  const [pocket, setPocket] = useState(shop.settings.ways.find((w) => w !== 'cash') ?? 'bank');
   const [counted, setCounted] = useState(null);
   const [note, setNote] = useState('');
   const [id] = useState(crypto.randomUUID());
-  const difference = counted - balance(shop, pocket);
+  const shown = balance(shop, pocket);
+  const difference = counted - shown;
   const save = async (event) => {
     event.preventDefault();
-    if (!(await act(rules.checkPocket, { pocket, counted, note }, id))) return;
+    if (counted === null) return say('Enter what the app shows.', 'bad');
+    const text = `The book changes from ${format(shown)} to ${format(counted)} Ks, and ${format(Math.abs(difference))} Ks becomes ${difference < 0 ? 'a loss' : 'a gain'}. This cannot be undone.`;
+    if (difference && !(await sure('Change the book?', text, 'Change it'))) return;
+    if (!(await act(rules.checkPocket, { pocket, counted, note, shown }, id))) return;
     say('Checked. The book now matches the app.');
     onClose();
   };
   return html`<${Sheet} title="Check a wallet" onClose=${onClose}><form class="stack" onSubmit=${save}>
     <${Select} label="Which one" value=${pocket} onChange=${setPocket} options=${pocketNames(['kbz', 'wave', 'card', 'bank'])} />
-    <${Money} label="Amount shown in its own app" blank=${null} value=${counted} onInput=${setCounted} hint=${`Our book says ${format(balance(shop, pocket))} Ks.`} />
+    <${Money} label="Amount shown in its own app" blank=${null} value=${counted} onInput=${setCounted} hint=${`Our book says ${format(shown)} Ks.`} />
     ${counted !== null && difference !== 0 && html`<${Text} label=${`${format(difference)} Ks different. What happened?`} value=${note} onInput=${setNote} />`}
     <div class="row end"><button class="main">Save the check</button></div></form><//>`;
 }
 
-const PERIODS = [[7, '7 days'], [30, '30 days'], [90, '90 days']];
+function PayTax({ onClose }) {
+  const { shop, act, say, sure } = useShop();
+  const owed = -balance(shop, 'tax');
+  const [form, setForm] = useState({ amount: owed, from: 'bank', note: '' });
+  const [id] = useState(crypto.randomUUID());
+  const set = (key) => (value) => setForm({ ...form, [key]: value });
+  const save = async (event) => {
+    event.preventDefault();
+    if (!form.amount || form.amount > owed) return say(`Enter an amount up to ${format(owed)} Ks.`, 'bad');
+    const text = `${format(form.amount)} Ks from ${ACCOUNTS[form.from].name}. ${format(owed - form.amount)} Ks of tax is left to pay.${leaves(shop, true, form.from, form.amount)} This cannot be undone.`;
+    if (!(await sure('Save this tax payment?', text, 'Save it'))) return;
+    if (!(await act(rules.payTax, { ...form, shown: owed }, id))) return;
+    say('Tax payment saved.');
+    onClose();
+  };
+  return html`<${Sheet} title="Pay tax" onClose=${onClose}><form class="stack" onSubmit=${save}>
+    <p class="quiet">The prices had ${format(owed)} Ks of tax inside that is not paid yet. It was never our money, so paying it is not a cost.</p>
+    <${Money} label="Amount" value=${form.amount} onInput=${set('amount')} />
+    <${Select} label="Paid from" value=${form.from} onChange=${set('from')} options=${pocketNames(rules.spendingPockets(shop))} />
+    <${Text} label="Note" value=${form.note} onInput=${set('note')} hint="For example: October to December." />
+    <div class="row end"><button class="main">Save payment</button></div></form><//>`;
+}
+
+// Which days a report is about. Both reports ask it the same way.
+function usePeriod() {
+  const [kind, setKind] = useState('days30');
+  const [dates, setDates] = useState(() => {
+    const { from, to } = periodOf('lastMonth');
+    return { from: new Date(from).toLocaleDateString('en-CA'), to: new Date(to).toLocaleDateString('en-CA') };
+  });
+  const field = (key, label) => html`<${Field} label=${label}><input type="date" value=${dates[key]} required
+    onInput=${(e) => e.target.value && setDates({ ...dates, [key]: e.target.value })} /><//>`;
+  const period = periodOf(kind, Date.now(), dates);
+  const isOneDay = startOfDay(period.from) === startOfDay(period.to);
+  const picker = html`<div class="stack">
+    <${Pick} small label="Period" value=${kind} onPick=${setKind} options=${Object.entries(PERIODS)} />
+    ${kind === 'dates' && html`<div class="two narrow">${field('from', 'From')}${field('to', 'To')}</div>`}
+    <p class="quiet">${fullDate(period.from)}${!isOneDay && ` to ${fullDate(period.to)}`}</p></div>`;
+  return [period, picker];
+}
 
 function Profit() {
   const { shop } = useShop();
-  const [days, setDays] = useState(30);
-  const period = daysBack(days);
+  const [period, picker] = usePeriod();
   const p = profit(shop, period);
   const row = (r, sign = '') => html`<li class="list-row flat"><span>${r.name}</span><b class="number">${sign}${format(r.amount)}</b></li>`;
   return html`
-    <${Pick} small label="Period" value=${days} onPick=${setDays} options=${PERIODS} />
+    ${picker}
     <p class=${cx('figure', p.net < 0 && 'alert')}><${Ks} of=${p.net} /></p>
-    <p class="quiet">${p.net < 0 ? 'lost' : 'left for the owner'} after every cost, from <b><${Ks} of=${p.sales} /></b> of sales.</p>
-    <${Bars} days=${byDay(shop, period)} />
+    <p class="quiet">Net ${p.net < 0 ? 'loss' : 'profit'} for these days, after every cost, from <b><${Ks} of=${p.sales} /></b> of sales.</p>
+    ${p.sales !== 0 && html`<${Bars} days=${byDay(shop, period)} />`}
     <div class="columns">
-      <div><h3>Came in</h3><ul class="list">${p.income.map((r) => row(r))}</ul></div>
-      <div><h3>Went out</h3><ul class="list">${p.costs.map((r) => row(r))}</ul></div>
+      <div><h3>Income</h3><ul class="list">${p.income.map((r) => row(r))}</ul></div>
+      <div><h3>Expenses</h3><ul class="list">${p.costs.map((r) => row(r))}</ul></div>
     </div>`;
 }
 
-// One bar for each day. The table behind it is for screen readers.
+// One bar for each day. The table below has the same numbers, for a keyboard or a screen reader.
 function Bars({ days }) {
   const [at, setAt] = useState(null);
   const top = Math.max(1, ...days.map((d) => Math.abs(d.amount)));
@@ -218,8 +290,8 @@ function Bars({ days }) {
     <figcaption>${at === null ? 'Best day: ' : ''}${dayName(shown.at)}, <b><${Ks} of=${shown.amount} /></b></figcaption>
     <div class=${cx(hasMinus && 'has-minus')} aria-hidden="true">${days.map((d, i) => html`<i class=${cx(d === shown && 'on', d.amount < 0 && 'minus')} onPointerEnter=${() => setAt(i)}>
       <b style=${`height:${(Math.abs(d.amount) / top) * 100}%;--i:${i}`} /></i>`)}</div>
-    <p aria-hidden="true"><span>${dayName(days[0].at)}</span><span>Today</span></p>
-    <table class="hidden"><caption>Sales by day</caption>${days.map((d) => html`<tr><th>${dayName(d.at)}</th><td>${format(d.amount)}</td></tr>`)}</table>
+    <p aria-hidden="true"><span>${dayName(days[0].at)}</span><span>${dayName(days.at(-1).at)}</span></p>
+    <details><summary>Sales by day in a table</summary><table class="report">${days.map((d) => html`<tr><th scope="row">${dayName(d.at)}</th><td>${format(d.amount)}</td></tr>`)}</table></details>
   </figure>`;
 }
 
@@ -228,7 +300,7 @@ function Own() {
   const { has, owes, worth } = owned(shop);
   const row = (r) => html`<li class="list-row flat"><span>${r.name}</span><b class="number">${format(r.amount)}</b></li>`;
   return html`<p class="figure"><${Ks} of=${worth} /></p>
-    <p class="quiet">is what the shop is worth today: everything it has, minus everything it owes.</p>
+    <p class="quiet">Net assets at recorded cost: everything the shop has, minus everything it owes.</p>
     <div class="columns"><div><h3>We have</h3><ul class="list">${has.map(row)}</ul></div>
       <div><h3>We owe</h3><ul class="list">${owes.map(row)}</ul></div></div>
     <p class="quiet">Stock is counted at what it cost us, not at the selling price.</p>`;
@@ -237,25 +309,25 @@ function Own() {
 function Best() {
   const { shop, allowed } = useShop();
   const isOwner = allowed('profit');
-  const [days, setDays] = useState(30);
-  const period = daysBack(days);
+  const [period, picker] = usePeriod();
   const rows = bestSellers(shop, period, (v) => v.product);
   const sizes = bestSellers(shop, period, (v) => v.size).filter((r) => r.qty > 0).sort((a, b) => b.qty - a.qty).slice(0, 5);
   const asleep = sleeping(shop, 30);
   const photo = (id) => Object.values(shop.variants).find((v) => v.product === id).photo;
   const most = sizes[0]?.qty ?? 1;
   return html`
-    <${Pick} small label="Period" value=${days} onPick=${setDays} options=${PERIODS} />
-    <div class="scroll"><table class="report">
+    ${picker}
+    ${!rows.length && html`<${Empty} title="Nothing sold in these days" />`}
+    ${rows.length > 0 && html`<div class="scroll"><table class="report">
       <thead><tr><th>Item</th><th>Pieces</th><th>Sales</th>${isOwner && html`<th>Profit</th>`}<th>Sold through</th></tr></thead>
       <tbody>${rows.map((r) => html`<tr><th scope="row"><${Photo} of=${photo(r.key)} />${shop.products[r.key].name}</th>
         <td>${r.qty}</td><td>${format(r.total)}</td>${isOwner && html`<td>${format(r.profit)}</td>`}<td>${sellThrough(shop, period, r.key, r.qty)}%</td></tr>`)}</tbody>
     </table></div>
-    <p class="quiet">Sold through: of all the pieces we had, how many are gone.</p>
+    <p class="quiet">Sold through: of all the pieces we had, how many are gone.</p>`}
     <div class="columns">
       <div><h3>Sizes people buy</h3>${sizes.map((s) => html`<div class="size-bar"><span>${s.key}</span><i style=${`width:${(s.qty / most) * 70}%`} /><b>${s.qty}</b></div>`)}</div>
       <div><h3>Not sold for 30 days</h3>${asleep.length ? html`<ul class="list">${asleep.map((a) => html`<li class="list-row flat">
         <span>${a.product.name}<small>${a.qty} pieces</small></span><b><${Ks} of=${a.value} /></b></li>`)}</ul>`
-        : html`<${Empty} title="Everything is moving">No item has been sitting for 30 days.<//>`}</div>
+        : html`<${Empty} title="Nothing here">No stock older than 30 days without a sale.<//>`}</div>
     </div>`;
 }

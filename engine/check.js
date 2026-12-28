@@ -1,95 +1,106 @@
-import { isBarcode } from './barcode.js';
 import { POCKETS } from './ledger.js';
-import { isMoney, sum } from './money.js';
-import { apply, emptyShop, openDay, ROLES, stockOf } from './state.js';
+import { priceLines } from './money.js';
+import * as rules from './rules.js';
+import { apply, emptyShop, openDay, stockOf } from './state.js';
 
 // A record is saved forever, so it is read once here before it is written. A backup is read the same way.
-// The rules ask "is this allowed?". This file asks "does this record tell one story?":
-// the receipt, the money entries and the stock must all say the same thing.
+// I trust nothing in it. I read what the person typed, ask the rule again, and what the rule makes must be the same:
+// the receipt, the pieces, their cost and the money. Only "may this person do it?" is not asked again.
 
 const must = (ok, what) => {
   if (!ok) throw new Error(`This record does not add up: ${what}`);
 };
-const isPieces = (n) => Number.isSafeInteger(n) && n > 0;
-const isWords = (text) => typeof text === 'string' && text.trim() !== '';
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const moneyIn = (entries, sign = 1) =>
+  entries.filter((e) => POCKETS.includes(e.account) && e.amount * sign > 0).map((e) => ({ way: e.account, amount: e.amount * sign }));
+const amountOf = (entries, account) => entries.find((e) => e.account === account)?.amount ?? 0;
 
-const checks = {
-  settings(shop, { tax, cashStep, ways, levels, name, letters }) {
-    must(name === undefined || isWords(name), 'shop name');
-    must(letters === undefined || isBarcode(letters), 'receipt letters');
-    must(tax === undefined || (tax >= 0 && tax <= 50), 'tax');
-    must(cashStep === undefined || isPieces(cashStep), 'rounding');
-    must(ways === undefined || (ways.length > 0 && ways.every((way) => POCKETS.includes(way))), 'payment types');
-    must(levels === undefined || levels.every((l) => isMoney(l.from) && isMoney(l.percent) && l.percent <= 100), 'member levels');
+// For every kind of record: the rule, and how to read the form back out of it.
+// Older records did not keep every answer. Then the moves or the money entries still tell it.
+const again = {
+  settings: (r) => [rules.settings, r.data],
+  staff: (r) => [rules.staff, r.data],
+  product: (r) => [rules.product, r.data],
+  customer: (r) => [rules.customer, r.data],
+  supplier: (r) => [rules.supplier, r.data],
+  backup: () => [rules.backup],
+  hold: (r) => [rules.hold, r.data],
+  unhold: (r) => [rules.unhold, r.data],
+  start: (r) => [rules.start, { ...r.data, money: Object.fromEntries(moneyIn(r.entries).map((p) => [p.way, p.amount])) }],
+  open: () => [rules.open],
+  close: (r, shop) => [rules.close, { ...r.data, day: openDay(shop)?.id }],
+
+  sale(r) {
+    const { lines, total, payments, back, aside, bill, ...data } = r.data;
+    const own = payments.filter((p) => !p.part).map(({ amount, ...p }) => (p.way === 'cash' || amount < 0 ? p : { ...p, amount }));
+    if (aside) return [rules.asideCollect, { ...data, aside, payments: own }];
+    // The discount on the whole bill is what is missing between the lines and the total. A member level finds its own.
+    const missing = priceLines(lines).net - total;
+    const off = missing && !data.level ? { kind: 'amount', value: missing } : null;
+    return [rules.sale, { ...data, bill, lines, off, back, payments: own }];
   },
-  staff: (shop, { id, name, role }) => must(id && isWords(name) && ROLES.includes(role), 'person'),
-  customer: (shop, { id, name, phone }) => must(id && isWords(name) && isWords(phone), 'customer'),
-  supplier: (shop, { id, name }) => must(id && isWords(name), 'supplier'),
-  product(shop, { id, name, price, salePrice, variants }) {
-    must(id && isWords(name) && isMoney(price) && isMoney(salePrice ?? 0), 'item');
-    must(variants.length > 0 && variants.every((v) => v.id && isBarcode(v.code)), 'sizes and barcodes');
-  },
-  open: (shop) => must(!openDay(shop), 'the day is open twice'),
-  close: (shop, { difference, toBank }, moved) => must(openDay(shop) && moved('cash') === difference - toBank, 'closing'),
+  part: (r) => [rules.part, r.data],
+  partBack: (r) => [rules.partBack, r.data],
 
-  sale(shop, { customer, lines, total, tax, due, rounding, payments, back, aside }, moved) {
-    must(!customer || shop.customers[customer], 'customer');
-    must(isMoney(total) && isMoney(tax) && isMoney(sum(lines, (l) => l.total)), 'total');
-    for (const { variant, qty, price } of lines) must(shop.variants[variant] && isPieces(qty) && isMoney(price), 'line');
-    must(sum(lines, (l) => l.total) === total && sum(lines, (l) => l.tax) === tax, 'lines and total');
-    const waiting = aside ? shop.asides[aside] : null;
-    must(!aside || waiting?.status === 'waiting', 'set aside');
+  aside: (r) => [rules.aside, { ...r.data, payments: moneyIn(r.entries) }],
+  asidePay: (r) => [rules.asidePay, { ...r.data, payments: moneyIn(r.entries) }],
+  asideCancel: (r) => [rules.asideCancel, r.data],
 
-    const old = back ? shop.sales.get(back.sale) : null;
-    for (const { index, qty } of back?.lines ?? []) {
-      const line = old?.lines[index];
-      must(line && isPieces(qty) && qty <= line.qty - line.gone, 'return');
-    }
-    must(due === total - (back?.credit ?? 0) - (waiting?.paid ?? 0), 'amount to pay');
-    must(sum(payments, (p) => p.amount) + rounding === due, 'payments');
-    for (const pocket of POCKETS) {
-      must(sum(payments.filter((p) => p.way === pocket), (p) => p.amount) === moved(pocket), `money in ${pocket}`);
-    }
-    must(moved('sales') === tax - total && moved('deposits') === (waiting?.paid ?? 0), 'sales');
-    must(moved('cost') === sum(lines, (l) => l.cost) - sum(back?.lines ?? [], (l) => l.cost), 'cost');
+  move: (r) => [rules.move, r.data],
+  count: (r) => [rules.count, r.data],
+  damage({ data, moves: [first] }) {
+    return [rules.damage, { variant: first?.variant, place: first?.place, qty: -first?.qty, ...data }];
   },
 
-  aside(shop, { customer, lines, total, paid }, moved) {
-    must(shop.customers[customer] && lines.length && lines.every((l) => shop.variants[l.variant] && isPieces(l.qty)), 'set aside');
-    must(isMoney(paid) && paid <= total && moved('deposits') === -paid, 'first payment');
-  },
-  asidePay(shop, { aside, amount }, moved) {
-    must(shop.asides[aside]?.status === 'waiting' && isPieces(amount) && moved('deposits') === -amount, 'payment');
-  },
-  asideCancel(shop, { aside, fee, refund }, moved) {
-    const { status, paid } = shop.asides[aside] ?? {};
-    must(status === 'waiting' && fee + refund === paid && moved('deposits') === paid, 'set aside');
-  },
+  order: (r) => [rules.order, r.data],
+  receive: (r) => [rules.receive, { ...r.data, freightFrom: moneyIn(r.entries, -1)[0]?.way }],
+  sendBack: (r) => [rules.sendBack, { place: r.moves[0]?.place, ...r.data }],
+  paySupplier: (r) => [rules.paySupplier, r.data],
+  payTax: (r) => [rules.payTax, r.data],
 
-  order(shop, { supplier, lines }) {
-    must(shop.suppliers[supplier] && lines.length > 0, 'order');
-    must(lines.every((l) => shop.variants[l.variant] && isPieces(l.qty) && isMoney(l.cost)), 'order lines');
-  },
-  receive(shop, { order, lines, goods }, moved) {
-    const from = shop.orders[order];
-    must(from?.open && isMoney(goods) && moved('suppliers') === -goods, 'delivery');
-    must(lines.every(({ index, qty }) => isPieces(qty) && qty <= from.lines[index]?.qty - from.lines[index]?.got), 'pieces');
-  },
-  sendBack(shop, { order, index, qty, credit, refund }, moved) {
-    const line = shop.orders[order]?.lines[index];
-    must(line && isPieces(qty) && qty <= line.got - line.sent, 'pieces sent back');
-    must(isMoney(refund) && moved('suppliers') === credit - refund, 'credit');
-  },
-  paySupplier: (shop, { order, amount }, moved) =>
-    must(shop.orders[order]?.owed >= amount && isPieces(amount) && moved('suppliers') === amount, 'payment'),
+  expense: (r) => [rules.expense, { amount: amountOf(r.entries, r.data.kind), ...r.data }],
+  transfer: (r) => [rules.transfer, { fee: amountOf(r.entries, 'bankfees'), ...r.data }],
+  checkPocket: (r) => [rules.checkPocket, r.data],
 };
+
+// These answers are kept since the third round. In an older record they are missing, and that is fine.
+const NEWER = { aside: ['no'], count: ['brought'], damage: ['variant', 'place', 'qty'], expense: ['amount'], sendBack: ['place'], transfer: ['fee'] };
+
+// Everything the rule makes must be in the record with the same value, and the record may not say anything more.
+function same(made, saved, where, newer = []) {
+  if (typeof made !== 'object' || made === null || typeof saved !== 'object' || saved === null) return must(made === saved, where);
+  must(Array.isArray(made) === Array.isArray(saved), where);
+  for (const key of new Set([...Object.keys(made), ...Object.keys(saved)])) {
+    if (!(key in saved) && newer.includes(key)) continue;
+    must(key in made && key in saved, `${where}, ${key}`);
+    same(made[key], saved[key], `${where}, ${key}`);
+  }
+}
+
+// How many pieces and how much money went where. The order inside one record does not matter.
+const totals = (list, name, ...keys) => {
+  const all = {};
+  for (const item of list) {
+    const row = (all[name(item)] ??= keys.map(() => 0));
+    keys.forEach((key, i) => (row[i] += item[key]));
+  }
+  return Object.fromEntries(Object.entries(all).filter(([, row]) => row.some(Boolean)));
+};
+const goods = (moves) => totals(moves, (m) => `${m.variant} ${m.place}`, 'qty', 'value');
+const books = (entries) => totals(entries, (e) => e.account, 'amount');
 
 // The shop here is the one from before this record.
 export function checkRecord(shop, record) {
-  const { id, at, type, data, entries = [] } = record;
-  must(isWords(id) && Number.isSafeInteger(at) && data && typeof data === 'object', 'time and number');
-  const moved = (account) => sum(entries.filter((e) => e.account === account), (e) => e.amount);
-  checks[type]?.(shop, data, moved);
+  const { id, at, by, type, data } = record;
+  must(typeof id === 'string' && id && Number.isSafeInteger(at) && data && typeof data === 'object', 'time and number');
+  must(again[type], `nobody knows the type ${type}`);
+  const full = { ...record, moves: record.moves ?? [], entries: record.entries ?? [] };
+  const [rule, input] = again[type](full, shop);
+  const made = plain(rule({ ...shop, again: true }, by, input));
+  must(made.type === type, 'type');
+  same(made.data, data, 'data', NEWER[type]);
+  same(goods(made.moves ?? []), goods(full.moves), 'pieces');
+  same(books(made.entries ?? []), books(full.entries), 'money');
 }
 
 // Only the parts this record can change are copied. A shop with years of sales is too big to copy for every tap.
@@ -103,6 +114,7 @@ function smallCopy(shop, { data, moves = [] }) {
     variants: { ...shop.variants },
     stock: Object.fromEntries(stock),
     days: structuredClone(shop.days),
+    bills: only(shop.bills, data.bill),
     asides: only(shop.asides, data.aside),
     orders: only(shop.orders, data.order),
     sales: new Map(old && [[data.back.sale, structuredClone(old)]]),
@@ -111,15 +123,20 @@ function smallCopy(shop, { data, moves = [] }) {
 
 // Tries the record before it is saved. It goes through text first, because a backup file is text too.
 export function rehearse(shop, record) {
-  const asText = JSON.parse(JSON.stringify(record));
+  const asText = plain(record);
   checkRecord(shop, asText);
   apply(smallCopy(shop, asText), asText);
 }
 
 // Reads a whole list from a file and stops at the first record that is wrong.
 export function strictRebuild(records) {
-  return records.reduce((shop, record) => {
-    checkRecord(shop, record);
-    return apply(shop, record);
+  const shop = records.reduce((now, record) => {
+    checkRecord(now, record);
+    return apply(now, record);
   }, emptyShop());
+  must(shop.seen.size === records.length, 'a record is there twice');
+  // One missing setting, and the next sale could not work out its tax.
+  for (const key of rules.NEEDED) must(key in shop.settings, `no ${key}`);
+  must(Object.values(shop.staff).some((s) => s.active && s.role === 'owner'), 'no owner');
+  return shop;
 }

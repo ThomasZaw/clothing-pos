@@ -68,7 +68,7 @@ function Pieces() {
           <b>${left}<small> left</small></b>
         </button></li>`)}
     </ul>
-    ${!products.length && html`<${Empty} title="Nothing matches">Try a shorter word.<//>`}
+    ${!products.length && html`<${Empty} title="Nothing here">${text ? 'Try a shorter word.' : 'Add your first item in Setup.'}<//>`}
     ${openId && html`<${Matrix} product=${shop.products[openId]} onClose=${() => setOpen(null)} />`}`;
 }
 
@@ -103,7 +103,10 @@ function Matrix({ product, onClose }) {
 const WHY = { sale: 'Sold', receive: 'Arrived', count: 'Counted', move: 'Moved', aside: 'Set aside', damage: 'Damaged',
   start: 'First stock', sendBack: 'Sent back', asideCancel: 'Set aside cancelled' };
 
-const why = (shop, { type, qty, ref }) => {
+const REASON = { new: 'First stock', found: 'Found', back: 'Came back' };
+// A record from before the third round does not say why. Then the whole sale has to answer.
+const why = (shop, { type, qty, ref, why: reason }) => {
+  if (reason) return REASON[reason];
   if (type !== 'sale' || qty < 0) return WHY[type];
   return shop.sales.get(ref).back ? 'Came back' : 'Found';
 };
@@ -116,7 +119,9 @@ function OneSize({ variant }) {
   const [from, setFrom] = useState(stock.store ? 'store' : 'shop');
   const [note, setNote] = useState('');
   const to = from === 'store' ? 'shop' : 'store';
-  const history = (shop.stock[variant.id]?.moves ?? []).slice(-12).reverse();
+  const [limit, setLimit] = useState(12);
+  const moves = shop.stock[variant.id]?.moves ?? [];
+  const history = moves.slice(-limit).reverse();
 
   async function move() {
     if (await act(rules.move, { lines: [{ variant: variant.id, qty }], from, to })) {
@@ -128,7 +133,7 @@ function OneSize({ variant }) {
     const worth = rules.countValue(shop, variant.id, -qty);
     const text = `${many(qty, 'piece')} of ${variantName(variant)} will be written off as a loss of ${format(-worth)} Ks. This cannot be undone.`;
     if (!(await sure('Take them out?', text, 'Take out'))) return;
-    if (await act(rules.damage, { variant: variant.id, place: from, qty, note })) {
+    if (await act(rules.damage, { variant: variant.id, place: from, qty, note, shown: -worth })) {
       say('Taken out of the stock.');
       setNote('');
       setQty(0);
@@ -149,5 +154,6 @@ function OneSize({ variant }) {
     <ul class="list small">${history.map((m) => html`<li class="list-row flat">
       <span>${why(shop, m)}<small>${dayName(m.at)}, ${clock(m.at)}, ${shop.staff[m.by]?.name}</small></span>
       <span class="quiet">${PLACES[m.place]}</span><b class="number">${m.qty > 0 ? `+${m.qty}` : m.qty}</b></li>`)}</ul>
+    ${moves.length > limit && html`<button class="plain" onClick=${() => setLimit(limit + 30)}>Show earlier</button>`}
   </div>`;
 }

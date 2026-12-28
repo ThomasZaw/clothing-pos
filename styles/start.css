@@ -1,0 +1,12 @@
+/* The page that opens a real shop. One long form, in the look that is chosen. */
+html, body, #app { height: auto; }
+body { min-height: 100vh; }
+.start { width: 100%; max-width: 720px; margin-inline: auto; padding: clamp(32px, 7vw, 80px) 20px 80px; display: grid; gap: 40px; }
+.start a.main { text-decoration: none; }
+.start-top { display: grid; gap: 12px; }
+.start h1 { font-size: clamp(38px, 7vw, 60px); }
+.start fieldset { border: 0; padding: 0; min-width: 0; display: grid; gap: 18px; }
+.start legend { font-family: var(--head); font-size: 26px; padding: 0 0 16px; }
+.start .new-item { display: grid; gap: 18px; padding-block: 24px; border-top: 1.5px solid var(--ink); }
+.start .matrix input { width: 100%; min-width: 58px; min-height: 48px; text-align: center; border: 1.5px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+@media (max-width: 480px) { .start .three { grid-template-columns: 1fr; } }

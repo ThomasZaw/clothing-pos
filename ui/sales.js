@@ -1,5 +1,5 @@
 import { html, useState } from '../vendor/preact-htm.js';
-import { returnValue } from '../engine/rules.js';
+import { givesMoneyBack, partsOf, returnValue, returnWords } from '../engine/rules.js';
 import { format, sum } from '../engine/money.js';
 import { startOfDay } from '../engine/reports.js';
 import { clock, cx, dayName, Empty, Icon, Ks, many, Photo, Pick, Stepper, useScanner, variantName } from './parts.js';
@@ -13,11 +13,11 @@ export function Sales() {
   const [limit, setLimit] = useState(40);
   const all = [...shop.sales.values()].reverse();
   const needle = text.toLowerCase().trim();
-  const about = (s) => `${s.no} ${shop.customers[s.customer]?.name ?? ''} ${shop.customers[s.customer]?.phone ?? ''} ${s.due}`;
+  const about = (s) => `${s.no} ${shop.customers[s.customer]?.name ?? ''} ${shop.customers[s.customer]?.phone ?? ''} ${paid(s)}`;
   const found = needle ? all.filter((s) => about(s).toLowerCase().includes(needle)) : all;
   const sale = shop.sales.get(openId);
   const totals = new Map();
-  for (const s of found) totals.set(startOfDay(s.at), (totals.get(startOfDay(s.at)) ?? 0) + sum(s.payments, (p) => p.amount));
+  for (const s of found) totals.set(startOfDay(s.at), (totals.get(startOfDay(s.at)) ?? 0) + paid(s));
   const days = Map.groupBy(found.slice(0, limit), (s) => startOfDay(s.at));
 
   useScanner((code) => {
@@ -36,7 +36,7 @@ export function Sales() {
         <ul class="list">${sales.map((s) => html`<li key=${s.id}>
           <button class="list-row" aria-pressed=${s.id === openId} onClick=${() => setOpen(s.id)}>
             <span>${shop.customers[s.customer]?.name ?? s.no}<small>${clock(s.at)}, ${what(s)}</small></span>
-            <b class="number">${format(s.due)}</b>
+            <b class="number">${format(paid(s))}</b>
           </button></li>`)}</ul>
       </div>`)}
       ${!found.length && html`<${Empty} title="No receipt found">Try the last numbers, or scan the receipt.<//>`}
@@ -48,6 +48,9 @@ export function Sales() {
     </section>
   </div>`;
 }
+
+// What really went in or out, after the cash was rounded. The list, its totals and the search all use this one number.
+const paid = (sale) => sum(sale.payments, (p) => p.amount);
 
 function what(sale) {
   if (!sale.lines.length) return 'return';
@@ -67,7 +70,7 @@ function SaleDetail({ sale, onBack }) {
   const change = (index, changes) => setLines(lines.map((l) => (l.index === index ? { ...l, ...changes } : l)));
 
   function toBill() {
-    if (cart.lines.length || cart.parts?.length) return say('Finish or hold the bill you have open first.', 'bad');
+    if (cart.lines.length || partsOf(shop, cart.bill).length) return say('Finish or hold the bill you have open first.', 'bad');
     setCart({ ...newCart(), customer: sale.customer, back: { sale: sale.id, lines: chosen, reason } });
     go('sell');
   }
@@ -98,6 +101,7 @@ function SaleDetail({ sale, onBack }) {
           <button class="plain" onClick=${() => setChoosing(false)}>Go back</button>
           <button class="main" disabled=${!chosen.length} onClick=${toBill}>Continue to the bill</button>
         </div>
-        <p class="quiet">Add new pieces there for an exchange, or give the money back.</p>
+        <p class="quiet">${givesMoneyBack(shop.settings) ? 'Add new pieces there for an exchange, or give the money back.'
+          : 'This shop gives no money back. Add new pieces there for at least the same amount.'} ${returnWords(shop.settings)}</p>
       </div>`}`;
 }

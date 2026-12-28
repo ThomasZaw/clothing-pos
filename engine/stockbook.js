@@ -14,18 +14,19 @@ export function openBook(shop) {
     return pages.get(variant);
   };
 
-  function write(variant, place, qty, value) {
+  function write(variant, place, qty, value, why) {
     const stock = page(variant);
     stock[place] += qty;
     if (place !== 'bad') stock.all += qty;
     stock.value += value;
-    moves.push({ variant, place, qty, value });
+    moves.push({ variant, place, qty, value, ...(why && { why }) });
   }
 
   return {
     moves,
     left: (variant, place) => page(variant)[place],
-    put: (variant, place, qty, value) => write(variant, place, qty, value),
+    // why is for the history of a piece: new, found or back.
+    put: (variant, place, qty, value, why) => write(variant, place, qty, value, why),
 
     take(variant, place, qty) {
       if (page(variant)[place] < qty) throw new Error(`Not enough of ${variant} in ${place}`);

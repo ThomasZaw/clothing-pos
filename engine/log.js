@@ -1,6 +1,6 @@
 import { rehearse, strictRebuild } from './check.js';
 import { NotAllowed } from './rules.js';
-import { apply, emptyShop, rebuild } from './state.js';
+import { apply, emptyShop } from './state.js';
 
 // Keeps the records in the browser (IndexedDB) and gives the screen a shop that is always up to date.
 
@@ -71,6 +71,10 @@ export async function openShop(name, onReset) {
     get shop() {
       return shop;
     },
+    // The number of the newest record here. A question like "replace everything?" is only about records up to this one.
+    get last() {
+      return lastKey;
+    },
     isEmpty: () => !shop.seen.size,
 
     listen(listener) {
@@ -113,23 +117,24 @@ export async function openShop(name, onReset) {
     begin: (records) =>
       oneAtATime(async () => {
         await catchUp();
-        if (shop.seen.size) return;
+        if (shop.seen.size) return false;
         await write(records);
         await catchUp();
         tabs.postMessage('new');
+        return true;
       }),
 
-    // The new records are built into a full shop first. If anything is wrong, nothing is replaced.
-    replaceWith: (records) =>
+    // seen is the newest record when the person was asked. Anything saved after that would be lost without a word.
+    replaceWith: (records, seen) =>
       oneAtATime(async () => {
-        const next = rebuild(records);
+        await catchUp();
+        if (seen !== undefined && seen !== lastKey) throw new NotAllowed('Something was just saved in another window. Look at it, then try again.');
         await write(records, true);
         shop = emptyShop();
         firstKey = undefined;
         lastKey = 0;
         await catchUp();
         tabs.postMessage('reset');
-        return next;
       }),
   };
 }
@@ -146,10 +151,7 @@ export function fromBackup(text) {
   if (file?.app !== 'zx-pos' || !Array.isArray(file.records)) throw new Error('This file is not a backup.');
   if (file.version !== 1) throw new Error('This backup is from a newer version.');
   try {
-    const shop = strictRebuild(file.records);
-    const { name, ways, levels } = shop.settings;
-    const hasOwner = Object.values(shop.staff).some((s) => s.active && s.role === 'owner' && /^\d{4}$/.test(s.pin));
-    if (!name || !ways || !levels || !hasOwner || shop.seen.size !== file.records.length) throw new Error();
+    strictRebuild(file.records);
   } catch {
     throw new Error('This backup is damaged. Nothing was changed.');
   }

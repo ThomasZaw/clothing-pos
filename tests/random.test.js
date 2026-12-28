@@ -24,7 +24,8 @@ function mustBeTrue(shop) {
   }
   assert.equal(0 - balance(shop, 'suppliers'), sum(Object.values(shop.orders), (o) => o.owed));
   const waiting = Object.values(shop.asides).filter((a) => a.status === 'waiting');
-  assert.equal(0 - balance(shop, 'deposits'), sum(waiting, (a) => a.paid));
+  const parts = Object.values(shop.bills).flatMap((b) => b.parts);
+  assert.equal(0 - balance(shop, 'deposits'), sum(waiting, (a) => a.paid) + sum(parts, (p) => p.amount));
 }
 
 test('all sample shops balance, and reports agree with each other', () => {
@@ -39,7 +40,12 @@ test('all sample shops balance, and reports agree with each other', () => {
 });
 
 test('5,000 random actions cannot break the books', () => {
-  const shop = rebuild(sampleRecords(SHOPS['depot-48']));
+  const records = sampleRecords(SHOPS['depot-48']);
+  const shop = rebuild(records);
+  // Depot 48 gives no money back. Here it does, so refunds are tried too.
+  const refunds = { id: 'x', at: Date.now(), by: 'thida', ...rules.settings(shop, 'thida', { refunds: 'money' }) };
+  records.push(refunds);
+  apply(shop, refunds);
   const variants = Object.keys(shop.variants);
   let seed = 7;
   const upTo = (n) => (seed = (seed * 48271) % 2147483647) % n;
@@ -70,6 +76,15 @@ test('5,000 random actions cannot break the books', () => {
     () => rules.paySupplier(shop, 'thida', { order: pick(Object.keys(shop.orders)), amount: 1 + upTo(20000), from: 'bank' }),
     () => rules.close(shop, 'thida', { day: openDay(shop)?.id, counted: upTo(900000), note: 'x' }),
     () => rules.open(shop),
+    () => rules.part(shop, 'thida', { cart: { bill: `b${upTo(60)}`, lines: [one()] }, way: 'kbz', amount: 1 + upTo(9000) }),
+    () => {
+      const bill = `b${upTo(60)}`;
+      return rules.partBack(shop, 'thida', { bill, part: pick(rules.partsOf(shop, bill))?.part });
+    },
+    () => rules.sale(shop, 'thida', { bill: `b${upTo(60)}`, lines: [one(), one()], payments: [{ way: 'cash', given: 500000 }] }),
+    () => rules.payTax(shop, 'thida', { amount: 1 + upTo(3000), from: 'bank' }),
+    () => rules.expense(shop, 'thida', { kind: 'packing', amount: 1 + upTo(3000), from: pick(['cash', 'wave', 'bank']) }),
+    () => rules.transfer(shop, 'thida', { from: 'kbz', to: 'bank', amount: 1 + upTo(3000), fee: upTo(200) }),
   ];
   let done = 0;
   for (let i = 0; i < 5000; i += 1) {
@@ -84,11 +99,14 @@ test('5,000 random actions cannot break the books', () => {
     // What the rules allow must also pass the check before saving, or a real sale would be refused.
     rehearse(shop, whole);
     apply(shop, whole);
+    records.push(whole);
     done += 1;
     if (done % 50 === 0) mustBeTrue(shop);
   }
   mustBeTrue(shop);
   assert.ok(done > 1500, `only ${done} actions went through`);
+  // And all of it can be saved to a file and opened again.
+  assert.deepEqual(rebuild(fromBackup(toBackup(records))).balances, shop.balances);
 });
 
 test('a backup comes back exactly, and a broken one is refused', () => {

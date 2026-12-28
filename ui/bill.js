@@ -1,6 +1,6 @@
 import { html, useEffect, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
-import { format } from '../engine/money.js';
+import { format, sum } from '../engine/money.js';
 import { openDay } from '../engine/state.js';
 import { clock, cx, Empty, Field, Icon, Ks, many, Money, Photo, Pick, Rolling, Sheet, Stepper, variantName } from './parts.js';
 import { CustomerPicker } from './people.js';
@@ -8,16 +8,24 @@ import { WAYS } from './receipt.js';
 import { SetAside } from './aside.js';
 import { newCart, useShop } from './store.js';
 
+// Bills that wait: on hold, or left open somewhere with wallet money already in. No money may be without a bill.
+export function waitingBills(shop, cart) {
+  const held = Object.values(shop.held);
+  const known = new Set([cart.bill, ...held.map((h) => h.cart.bill)]);
+  const left = Object.values(shop.bills).filter((b) => b.parts.length && !known.has(b.cart.bill));
+  return [...held, ...left.map((b) => ({ ...b, id: b.cart.bill, isLeft: true, pieces: sum(b.cart.lines, (l) => l.qty) }))];
+}
+
 export function Bill({ open, onClose, onPay }) {
-  const { shop, cart, setCart, act, say } = useShop();
+  const { shop, cart, setCart, act, say, sure } = useShop();
   const [editing, setEditing] = useState(null);
   const [sheet, setSheet] = useState(null);
   const priced = rules.priceCart(shop, cart);
   const back = cart.back && rules.returnValue(shop.sales.get(cart.back.sale), cart.back.lines);
   const credit = back ? back.reduce((n, l) => n + l.credit, 0) : 0;
   const due = priced.total - credit;
-  const held = Object.values(shop.held);
-  const parts = cart.parts ?? [];
+  const held = waitingBills(shop, cart);
+  const parts = rules.partsOf(shop, cart.bill);
   const isEmpty = !cart.lines.length && !back && !parts.length;
   const saved = priced.gross - priced.total;
 
@@ -28,8 +36,10 @@ export function Bill({ open, onClose, onPay }) {
     }));
 
   function remove({ variant, qty, off }) {
-    change(variant, { qty: 0 });
     setEditing(null);
+    // The last piece is gone, so the next one is for somebody else. The old customer and discount go too.
+    if (cart.lines.length === 1 && !back && !parts.length) return empty('Removed.');
+    change(variant, { qty: 0 });
     // Undo brings back this one line, not the whole old bill. Something new may be on it by then.
     say('Removed.', 'good', () => setCart((now) => ({
       ...now, lines: [...now.lines.filter((l) => l.variant !== variant), { variant, qty, off }],
@@ -37,16 +47,21 @@ export function Bill({ open, onClose, onPay }) {
   }
   // Money from a wallet is already with us, so the bill cannot just go away.
   const hasMoney = () => parts.length > 0 && !say('Some money is already in. Press Pay, then finish it or take it off there.', 'bad');
-  function clear() {
-    if (hasMoney()) return;
+  function empty(text) {
     const before = cart;
     setCart(newCart());
-    say('Bill cleared.', 'good', () => setCart((now) => (now.lines.length ? now : before)));
+    say(text, 'good', () => setCart((now) => (now.lines.length ? now : before)));
   }
+  const clear = () => hasMoney() || empty('Bill cleared.');
   async function hold() {
     if (await act(rules.hold, { cart, pieces: cart.lines.reduce((n, l) => n + l.qty, 0), total: due }, cart.id)) setCart(newCart());
   }
   async function takeBack(item) {
+    if (item.isLeft) {
+      const text = 'Another window may still have this bill open. Only one of them can finish it.';
+      if (await sure('Go on with this bill?', text, 'Open it')) setCart({ ...newCart(), ...item.cart });
+      return setSheet(null);
+    }
     // The bill is kept in this window first. If the till stops in between, it is still on hold.
     const claim = crypto.randomUUID();
     const bill = { ...newCart(), ...item.cart, id: crypto.randomUUID(), claim };
@@ -56,6 +71,7 @@ export function Bill({ open, onClose, onPay }) {
   }
   function pay() {
     if (!openDay(shop)) return say('Open the day first. You will find it in Money.', 'bad');
+    if (due < 0 && !rules.givesMoneyBack(shop.settings)) return say('This shop gives no money back. Add pieces for at least the same amount.', 'bad');
     onPay();
   }
   useEffect(() => {
@@ -136,8 +152,9 @@ export function Bill({ open, onClose, onPay }) {
     ${sheet === 'held' && html`<${Sheet} title="On hold" onClose=${() => setSheet(null)}>
       <ul class="list">${held.map((item) => html`<li>
         <button class="list-row" onClick=${() => takeBack(item)} disabled=${!isEmpty}>
-          <span>${shop.customers[item.cart.customer]?.name ?? 'No name'}<small>${clock(item.at)}, ${many(item.pieces, 'piece')}</small></span>
-          <b><${Ks} of=${item.total} /></b>
+          <span>${shop.customers[item.cart.customer]?.name ?? 'No name'}<small>${clock(item.at)}, ${many(item.pieces, 'piece')}${item.isLeft ? ', not finished' : ''}</small>
+            ${rules.partsOf(shop, item.cart.bill).map((p) => html`<small>${WAYS[p.way]} ${format(p.amount)} Ks is in</small>`)}</span>
+          ${!item.isLeft && html`<b><${Ks} of=${item.total} /></b>`}
         </button></li>`)}</ul>
       ${!isEmpty && html`<p class="quiet">Finish or hold the bill you have open first.</p>`}
     <//>`}`;

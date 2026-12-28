@@ -4,4 +4,4 @@ import { readdirSync, writeFileSync } from 'node:fs';
 const folders = ['engine', 'shops', 'ui', 'styles', 'vendor', 'fonts', 'photos'];
 const inside = folders.flatMap((folder) => readdirSync(folder).map((file) => `${folder}/${file}`));
 const needed = inside.filter((file) => /\.(js|css|woff2|webp)$/.test(file)).sort();
-writeFileSync('files.json', `${JSON.stringify(['./', 'index.html', 'till.html', 'icon.svg', ...needed], null, 2)}\n`);
+writeFileSync('files.json', `${JSON.stringify(['./', 'index.html', 'till.html', 'start.html', 'icon.svg', ...needed], null, 2)}\n`);

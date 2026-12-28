@@ -55,7 +55,9 @@ export function sampleRecords(shopInfo, now = Date.now()) {
   const shop = emptyShop();
   const records = [];
   const costOf = Object.fromEntries(shopInfo.items.map(([id, , , , cost]) => [id, cost]));
-  const ways = ['cash', 'cash', 'cash', 'kbz', 'kbz', 'kbz', 'wave', 'card'];
+  const taken = shopInfo.settings.ways;
+  const ways = ['cash', 'cash', 'cash', 'kbz', 'kbz', 'kbz', 'wave', 'card'].filter((way) => taken.includes(way));
+  const pay = (way, amount) => (way === 'cash' ? { way, given: amount } : { way, amount });
 
   function run(rule, by, input, at) {
     const id = `sample-${records.length + 1}`;
@@ -83,7 +85,7 @@ export function sampleRecords(shopInfo, now = Date.now()) {
       { variant: id, place: 'shop', qty: 3 + upTo(3), cost: costOf[product] },
       { variant: id, place: 'store', qty: 2 + upTo(5), cost: costOf[product] },
     ]);
-    run(rules.start, 'thida', { stock, money: { cash: 200000, kbz: 850000, bank: 6500000 } }, at);
+    run(rules.start, 'thida', { stock, money: { cash: 200000, ...(taken.includes('kbz') && { kbz: 850000 }), bank: 6500000 } }, at);
   }
 
   const onFloor = () =>
@@ -121,7 +123,9 @@ export function sampleRecords(shopInfo, now = Date.now()) {
     const lines = [{ variant: other.id, qty: 1 }];
     const cart = { back, lines, customer: old.customer, approvedBy: 'min-khant' };
     const due = rules.priceCart(shop, cart).total - rules.returnValue(old, back.lines)[0].credit;
-    if (due) cart.payments = [{ way: 'cash', given: Math.max(0, Math.ceil(due / 1000) * 1000) }];
+    // The manager may give money back from the drawer, if this shop does that at all.
+    if (due < 0 && !(taken.includes('cash') && rules.givesMoneyBack(shop.settings))) return;
+    if (due) cart.payments = [taken.includes('cash') ? pay('cash', Math.max(0, Math.ceil(due / 1000) * 1000)) : pay(taken[0], due)];
     run(rules.sale, 'min-khant', cart, at);
   }
 
@@ -150,7 +154,7 @@ export function sampleRecords(shopInfo, now = Date.now()) {
       amount <= balance(shop, from) && run(rules.expense, 'thida', { kind, amount, from, note }, at);
     if (date === 1) pay('rent', 1200000, 'bank', 'Shop rent');
     if (date === 28) pay('wages', 1450000, 'bank', 'Wages for two staff');
-    if (date === 12) pay('power', 64000, 'kbz', 'Electricity bill');
+    if (date === 12) pay('power', 64000, taken.includes('kbz') ? 'kbz' : 'bank', 'Electricity bill');
     if (date % 9 === 0) pay('packing', 18000, 'cash', 'Paper bags');
   }
 
@@ -195,7 +199,7 @@ export function sampleRecords(shopInfo, now = Date.now()) {
     const input = {
       customer: 'c4',
       lines: [{ variant: piece.id, qty: 1 }],
-      payments: [{ way: 'kbz', amount: 10000 }],
+      payments: [{ way: taken.includes('kbz') ? 'kbz' : taken[0], amount: 10000 }],
       collectBy: now + 9 * 24 * HOUR,
     };
     run(rules.aside, 'min-khant', input, Math.max(startOfDay(now), now - 60000));

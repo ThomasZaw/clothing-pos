@@ -1,7 +1,7 @@
 import { html, useEffect, useMemo, useRef, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { forSale, priceOf, stockOf } from '../engine/state.js';
-import { Bill } from './bill.js';
+import { Bill, waitingBills } from './bill.js';
 import { Chooser, SizeButtons, ColourPick, useChoice } from './chooser.js';
 import { cx, Empty, Icon, Ks, many, Photo, Rolling, useScanner, variantName } from './parts.js';
 import { Pay } from './pay.js';
@@ -30,7 +30,7 @@ export function useAdd() {
 function search(shop, text, group) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   return Object.values(shop.products).filter((product) => {
-    if (!product.active || (group && !words.length && product.group !== group)) return false;
+    if (!product.active || !variantsOf(shop, product).length || (group && !words.length && product.group !== group)) return false;
     const about = [product.name, product.group, ...variantsOf(shop, product).map((v) => v.colourName)];
     const all = about.join(' ').toLowerCase();
     return words.every((word) => all.includes(word));
@@ -46,13 +46,14 @@ export function Sell() {
   const [paying, setPaying] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
   const add = useAdd();
+  usePhoneBill(billOpen, () => setBillOpen(false));
 
   const products = search(shop, text, group);
   const groups = [...new Set(Object.values(shop.products).map((p) => p.group))];
   const pieces = cart.lines.reduce((n, l) => n + l.qty, 0);
   const due = rules.dueOf(shop, cart);
   // On a phone this bar is the only way to a bill on hold.
-  const held = Object.keys(shop.held).length;
+  const held = waitingBills(shop, cart).length;
 
   function scan(code) {
     const variant = Object.values(shop.variants).find((v) => v.code === code && forSale(shop, v.id));
@@ -93,10 +94,11 @@ export function Sell() {
         </nav>
         ${products.length
           ? html`<${View} products=${products} onChoose=${choose} />`
-          : html`<${Empty} title="Nothing matches">Try a shorter word, or scan the tag.<//>`}
+          : text || group ? html`<${Empty} title="Nothing matches">Try a shorter word, or scan the tag.<//>`
+            : html`<${Empty} title="No clothes yet">The owner adds the first item in Setup, under Items.<//>`}
       </section>
       <${Bill} open=${billOpen} onClose=${() => setBillOpen(false)} onPay=${() => setPaying(true)} />
-      ${pieces > 0 || cart.back || cart.parts?.length || held ? html`
+      ${pieces > 0 || cart.back || held ? html`
         <button class="bill-bar" onClick=${() => setBillOpen(true)}>
           <span>${pieces || !held ? many(pieces, 'piece') : `${held} on hold`}</span>
           <b>${due < 0 && 'Back '}<${Rolling} of=${Math.abs(due)} /></b>
@@ -106,6 +108,25 @@ export function Sell() {
         onClose=${() => setOpen(null)} />`}
       ${paying && html`<${Pay} onClose=${() => { setPaying(false); setBillOpen(false); }} />`}
     </div>`;
+}
+
+// On a phone the bill covers the clothes and the menu. The keyboard must stay on the bill then, and come back after.
+function usePhoneBill(isOpen, close) {
+  useEffect(() => {
+    if (!isOpen || !matchMedia('(max-width: 860px)').matches) return;
+    const covered = document.querySelectorAll('.menu, .goods, .bill-bar');
+    const before = document.activeElement;
+    const set = (isCovered) => covered.forEach((part) => (part.inert = isCovered));
+    const escape = (event) => event.key === 'Escape' && !document.querySelector('dialog[open]') && close();
+    set(true);
+    document.querySelector('.bill .only-phone').focus();
+    addEventListener('keydown', escape);
+    return () => {
+      set(false);
+      removeEventListener('keydown', escape);
+      before?.focus();
+    };
+  }, [isOpen]);
 }
 
 function Price({ product }) {
@@ -187,13 +208,21 @@ function FastList({ products }) {
   useEffect(() => setAt(0), [products.map((p) => p.id).join()]);
   useEffect(() => {
     const keys = (event) => {
-      if (document.querySelector('dialog[open]')) return;
+      // Only here, in the search field, or when nothing is chosen at all. The bill and the menu have their own keys.
+      const { target } = event;
+      if (document.querySelector('dialog[open]') || !(target === document.body || target.closest('.goods'))) return;
+      const row = (i) => body.current.children[i]?.querySelector('button');
       const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
       if (step) {
         event.preventDefault();
-        const next = Math.max(0, Math.min(rows.length - 1, at + step));
+        // The first press only goes to the marked row, so a screen reader says every row before it can be added.
+        const next = target === row(at) ? Math.max(0, Math.min(rows.length - 1, at + step)) : at + (target.tagName === 'INPUT' ? 0 : step);
         setAt(next);
-        body.current.children[next]?.scrollIntoView({ block: 'nearest' });
+        row(next)?.focus();
+      }
+      // Typing goes on in the search field, so the hands never leave the keys.
+      if (body.current.contains(target) && !event.ctrlKey && !event.metaKey && (event.key.length === 1 && event.key !== ' ' || event.key === 'Backspace')) {
+        document.querySelector('.goods .find input').focus();
       }
       if (event.key === 'Insert' || (event.key === 'Enter' && event.shiftKey)) {
         event.preventDefault();

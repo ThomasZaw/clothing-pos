@@ -1,8 +1,8 @@
 import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
-import { format, plainDigits } from '../engine/money.js';
-import { cx, dayName, Empty, fullDate, Icon, Ks, Money, Photo, Pick, Sheet, Text, variantName } from './parts.js';
-import { Receipt, WAYS } from './receipt.js';
+import { format, plainDigits, roundDown, sum } from '../engine/money.js';
+import { cx, dayName, Empty, fullDate, Icon, Ks, many, Money, Photo, Pick, Sheet, Text, variantName } from './parts.js';
+import { Receipt, Slip, WAYS } from './receipt.js';
 import { useShop } from './store.js';
 
 const find = (shop, text) => {
@@ -33,7 +33,7 @@ export function CustomerPicker({ onPick, onClose }) {
   const [text, setText] = useState('');
   const [adding, setAdding] = useState(false);
   const found = find(shop, text);
-  const typed = /^\d/.test(text.trim()) ? { name: '', phone: text } : { name: text, phone: '' };
+  const typed = /^\+?[\d၀-၉]/.test(text.trim()) ? { name: '', phone: text } : { name: text, phone: '' };
   if (adding) {
     return html`<${Sheet} title="New customer" onClose=${onClose}>
       <${CustomerForm} customer=${typed} onSaved=${onPick} />
@@ -112,7 +112,7 @@ function Customer({ id, onClose }) {
       <h3>Bought here</h3>
       <ul class="list">${sales.slice(0, 12).map((s) => html`<li class="list-row flat" key=${s.id}>
         <span>${s.lines.map((l) => l.name).join(', ') || 'Return'}
-          <small>${fullDate(s.at)}</small></span><b>${format(s.due)}</b></li>`)}</ul>
+          <small>${fullDate(s.at)}</small></span><b>${format(s.total - (s.back?.credit ?? 0))}</b></li>`)}</ul>
       ${!sales.length && html`<p class="quiet">Nothing yet.</p>`}`}
   <//>`;
 }
@@ -121,6 +121,7 @@ function Waiting({ items }) {
   const { shop } = useShop();
   const [open, setOpen] = useState(null);
   // The last one may be collected now, and its receipt is still open.
+  const pieces = (item) => sum(item.lines, (l) => l.qty);
   if (!items.length && !open) return html`<${Empty} title="Nothing is waiting">Set a piece aside from the bill on the Sell screen.<//>`;
   return html`<ul class="list">
     ${items.map((item) => {
@@ -128,7 +129,7 @@ function Waiting({ items }) {
       const isLate = item.collectBy < Date.now();
       return html`<li key=${item.id}><button class="list-row" onClick=${() => setOpen(item)}>
         <${Photo} of=${variant.photo} />
-        <span>${shop.customers[item.customer].name}<small>${shop.products[variant.product].name}, ${variantName(variant)}</small>
+        <span>${shop.customers[item.customer].name}<small>${shop.products[variant.product].name}, ${variantName(variant)}${pieces(item) > 1 && ` and ${many(pieces(item) - 1, 'more piece')}`}</small>
           <small class=${cx(isLate && 'alert')}>${isLate ? 'Late since' : 'Until'} ${dayName(item.collectBy)}</small></span>
         <b><${Ks} of=${item.total - item.paid} /><small> left</small></b>
       </button></li>`;
@@ -138,8 +139,10 @@ function Waiting({ items }) {
 }
 
 function AsideSheet({ item, onClose }) {
-  const { shop, act, say } = useShop();
-  const left = item.total - item.paid;
+  const { shop, act, say, sure } = useShop();
+  // I keep the number from this screen. The item itself changes when another window takes a payment.
+  const { paid } = item;
+  const left = item.total - paid;
   const [amount, setAmount] = useState(left);
   const [way, setWay] = useState(shop.settings.ways[0]);
   const [saleId, setSaleId] = useState(null);
@@ -147,10 +150,13 @@ function AsideSheet({ item, onClose }) {
   const [cancelling, setCancelling] = useState(false);
   const [id] = useState(crypto.randomUUID());
   const ways = shop.settings.ways.map((w) => [w, WAYS[w]]);
+  // Cash is rounded down, the same as on the Pay screen. So 28,000 finishes a rest of 28,049.
+  const enough = way === 'cash' ? roundDown(left, shop.settings.cashStep) : left;
+  const all = amount >= enough;
+  const back = paid - fee;
 
   async function pay(event) {
     event.preventDefault();
-    const all = amount >= left;
     const rule = all ? rules.asideCollect : rules.asidePay;
     if (!(await act(rule, { aside: item.id, payments: left ? [{ way, amount, given: amount }] : [], shown: left }, id))) return;
     if (all) return setSaleId(id);
@@ -159,8 +165,10 @@ function AsideSheet({ item, onClose }) {
   }
   async function cancel(event) {
     event.preventDefault();
-    if (!(await act(rules.asideCancel, { aside: item.id, fee, way }, id))) return;
-    say(`Back on the shelf. Give back ${format(item.paid - fee)} Ks.`);
+    const text = `${shop.customers[item.customer].name} gets ${format(back)} Ks back in ${WAYS[way]}. Put ${many(sum(item.lines, (l) => l.qty), 'piece')} back on the shelf. This cannot be undone.`;
+    if (!(await sure('Cancel this set aside?', text, 'Cancel it'))) return;
+    if (!(await act(rules.asideCancel, { aside: item.id, fee, way, shown: paid }, id))) return;
+    say(`Back on the shelf. Give back ${format(back)} Ks.`);
     onClose();
   }
   const sale = shop.sales.get(saleId);
@@ -172,17 +180,24 @@ function AsideSheet({ item, onClose }) {
         <button class="main" onClick=${onClose}>Done</button></div><//>`;
   }
   return html`<${Sheet} title=${shop.customers[item.customer].name} onClose=${onClose}>
-    <p class="quiet">${format(item.paid)} Ks paid of ${format(item.total)} Ks.</p>
+    <p class="quiet">${item.no && `Number ${item.no}. `}${format(item.paid)} Ks paid of ${format(item.total)} Ks.</p>
+    <ul class="list">${item.lines.map((line) => {
+      const variant = shop.variants[line.variant];
+      return html`<li class="list-row flat" key=${line.variant}><${Photo} of=${variant.photo} />
+        <span>${shop.products[variant.product].name}<small>${variantName(variant)}</small></span><b>${many(line.qty, 'piece')}</b></li>`;
+    })}</ul>
     ${cancelling ? html`<form class="stack" onSubmit=${cancel}>
       <${Money} label="Keep as a fee" value=${fee} onInput=${setFee} hint=${`The customer gets ${format(Math.max(0, item.paid - fee))} Ks back.`} />
       <${Pick} label="Give back with" value=${way} onPick=${setWay} options=${ways} />
       <div class="row end"><button type="button" class="plain" onClick=${() => setCancelling(false)}>Keep it aside</button>
         <button class="main">Cancel and give back</button></div>
     </form>` : html`<form class="stack" onSubmit=${pay}>
-      <${Money} label="Pays now" value=${amount} onInput=${setAmount} />
+      <${Money} label="Pays now" value=${amount} onInput=${setAmount} hint=${enough < left && `${format(enough)} Ks is enough. Cash is rounded down.`} />
       <${Pick} label="How" value=${way} onPick=${setWay} options=${ways} />
       <div class="row end"><button type="button" class="plain" onClick=${() => setCancelling(true)}>Cancel this</button>
-        <button class="main">${amount >= left ? 'Pay and collect' : 'Save payment'}</button></div>
-    </form>`}
+        <button class="main">${all ? 'Pay and collect' : 'Save payment'}</button></div>
+    </form>
+    <details><summary>Paper for the customer</summary><${Slip} shop=${shop} item=${item} />
+      <div class="row center"><button class="second" onClick=${() => print()}><${Icon} name="print" /> Print</button></div></details>`}
   <//>`;
 }

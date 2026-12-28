@@ -4,6 +4,7 @@ body { height: auto; }
 .intro { background: #17090e; color: #f3e4dc; padding: clamp(48px, 9vw, 120px) clamp(20px, 6vw, 96px); display: grid; gap: 18px; }
 .intro h1 { font-size: clamp(42px, 7vw, 96px); max-width: 12em; }
 .intro p { max-width: 36em; font-size: 19px; color: #cdb8b1; }
+.intro a { color: #ffe9dc; text-underline-offset: 5px; }
 footer.intro { padding-block: 56px; gap: 6px; }
 footer.intro p { font-size: 16px; }
 .shop { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2.4fr); gap: clamp(20px, 4vw, 64px); align-items: center; padding: clamp(24px, 4vw, 64px) 0 clamp(24px, 4vw, 64px) clamp(20px, 6vw, 96px); background: var(--page); color: var(--ink); text-decoration: none; overflow: hidden; }

@@ -1,4 +1,5 @@
 import { checkBalance } from './ledger.js';
+import { sum } from './money.js';
 
 // The shop is a list of records. This file reads the list and works out what is true now.
 
@@ -22,6 +23,9 @@ export function emptyShop() {
     orders: {},
     asides: {},
     held: {},
+    bills: {},
+    spent: {},
+    refs: new Set(),
     days: [],
     journal: [],
     backupAt: 0,
@@ -65,14 +69,31 @@ const byType = {
   sale(shop, { id, at, by, data }) {
     const day = openDay(shop)?.id;
     const sale = { id, at, by, day, ...data, lines: data.lines.map((l) => ({ ...l, ...nameNow(shop, l.variant), gone: 0 })) };
+    if (data.customer) spend(shop, data.customer, data.total);
     if (data.back) {
       const old = shop.sales.get(data.back.sale);
       const nameThen = ({ name, colourName, size }) => ({ name, colourName, size });
       sale.back = { ...data.back, lines: data.back.lines.map((l) => ({ ...l, ...nameThen(old.lines[l.index]) })) };
       for (const { index, qty } of data.back.lines) old.lines[index].gone += qty;
+      // A return is taken off the person who bought it, whoever brings it back.
+      if (old.customer) spend(shop, old.customer, -sum(data.back.lines, (l) => l.total));
     }
     shop.sales.set(id, sale);
+    data.payments.forEach((p) => p.ref && shop.refs.add(p.ref));
+    if (data.bill) shop.bills[data.bill] = { isPaid: true, parts: [] };
     if (data.aside) shop.asides[data.aside].status = 'collected';
+  },
+
+  // Money that came before the bill was finished. The bill comes with it, so it can be opened again in any window.
+  part(shop, { id, at, by, data }) {
+    const { cart, way, amount, ref } = data;
+    const parts = shop.bills[data.bill]?.parts ?? [];
+    shop.bills[data.bill] = { at, by, cart, parts: [...parts, { part: id, way, amount, ref }] };
+    if (ref) shop.refs.add(ref);
+  },
+  partBack(shop, { data }) {
+    const { parts } = shop.bills[data.bill];
+    shop.bills[data.bill].parts = parts.filter((p) => p.part !== data.part);
   },
 
   aside: (shop, { id, at, data }) => (shop.asides[id] = { id, at, status: 'waiting', ...data }),
@@ -108,6 +129,7 @@ const byType = {
       if (cost !== undefined) shop.lastCost[variant] = cost;
     }
   },
+  payTax: () => {},
   move: () => {},
   damage: () => {},
   expense: () => {},
@@ -115,21 +137,33 @@ const byType = {
   checkPocket: () => {},
 };
 
+const spend = (shop, customer, amount) => (shop.spent[customer] = (shop.spent[customer] ?? 0) + amount);
+
+function checkMoves(shop, moves) {
+  const left = {};
+  for (const { variant, place, qty } of moves) {
+    if (!shop.variants[variant]) throw new Error(`Unknown item: ${variant}`);
+    if (!(place in PLACES)) throw new Error(`Unknown place: ${place}`);
+    left[`${variant} ${place}`] = (left[`${variant} ${place}`] ?? stockOf(shop, variant)[place]) + qty;
+    if (!(left[`${variant} ${place}`] >= 0)) throw new Error(`Stock below zero: ${variant}`);
+  }
+}
+
 // Adds one record to the shop. The same record twice changes nothing.
 export function apply(shop, record) {
   if (shop.seen.has(record.id)) return shop;
+  // First everything that can go wrong, then the changes. A record that fails must not leave half of itself behind.
   checkBalance(record);
-  shop.seen.add(record.id);
   if (!byType[record.type]) throw new Error(`Unknown record: ${record.type}`);
+  checkMoves(shop, record.moves ?? []);
   byType[record.type](shop, record);
+  shop.seen.add(record.id);
 
-  for (const { variant, place, qty, value } of record.moves ?? []) {
-    if (!shop.variants[variant]) throw new Error(`Unknown item: ${variant}`);
+  for (const { variant, place, qty, value, why } of record.moves ?? []) {
     const stock = (shop.stock[variant] ??= { shop: 0, store: 0, aside: 0, bad: 0, value: 0, moves: [] });
     stock[place] += qty;
-    if (stock[place] < 0) throw new Error(`Stock below zero: ${variant}`);
     stock.value += value;
-    stock.moves.push({ at: record.at, by: record.by, type: record.type, ref: record.id, place, qty });
+    stock.moves.push({ at: record.at, by: record.by, type: record.type, ref: record.id, place, qty, why });
   }
   for (const { account, amount } of record.entries ?? []) {
     shop.balances[account] = (shop.balances[account] ?? 0) + amount;

@@ -34,7 +34,7 @@ export function PinPad({ people, onDone }) {
     <div class=${cx('pin-dots', wrong && 'wrong')} aria-hidden="true">
       ${[0, 1, 2, 3].map((i) => html`<i class=${cx(i < length && 'on')} />`)}
     </div>
-    <p class="pin-text" role="status">${wrong ? 'That PIN is not right. Try again.' : ''}</p>
+    <p class="pin-text" role="status">${wrong ? 'That PIN is not right. Try again.' : html`<span class="hidden">${length} of 4 numbers</span>`}</p>
     <div class="keys">
       ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => html`<button onClick=${() => add(String(n))}>${n}</button>`)}
       <span />

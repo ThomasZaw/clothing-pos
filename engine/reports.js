@@ -13,6 +13,24 @@ export function daysBack(days, now = Date.now()) {
   return { from: from.getTime(), to: now };
 }
 
+// Whole days and whole months of the calendar here in this place. to is the last thousandth of a second before the next one.
+export const PERIODS = { today: 'Today', yesterday: 'Yesterday', days30: '30 days', month: 'This month', lastMonth: 'Last month', dates: 'Two dates' };
+export function periodOf(kind, now = Date.now(), dates = {}) {
+  const day = new Date(startOfDay(now));
+  const month = (n) => new Date(day.getFullYear(), day.getMonth() + n, 1).getTime();
+  const daysFrom = (at, n) => new Date(at).setDate(new Date(at).getDate() + n);
+  if (kind === 'today') return { from: day.getTime(), to: now };
+  if (kind === 'yesterday') return { from: daysFrom(day, -1), to: day.getTime() - 1 };
+  if (kind === 'month') return { from: month(0), to: now };
+  if (kind === 'lastMonth') return { from: month(-1), to: month(0) - 1 };
+  if (kind === 'days30') return daysBack(30, now);
+  const [first, last] = [dates.from, dates.to].map((d) => startOfDay(new Date(`${d}T00:00`))).sort((a, b) => a - b);
+  return { from: first, to: daysFrom(last, 1) - 1 };
+}
+
+// From opening to closing. A shop that sells past midnight has one day here and two in the calendar.
+export const tradingDay = (day, now = Date.now()) => ({ from: day.openedAt, to: day.closedAt ?? now });
+
 const inside = ({ from, to }) => ({ at }) => at >= from && at <= to;
 const salesIn = (shop, period) => [...shop.sales.values()].filter(inside(period));
 
@@ -76,7 +94,8 @@ export function counts(shop, period) {
   const real = sales.filter((sale) => sale.lines.length);
   const qty = (lines = []) => sum(lines, (l) => l.qty);
   const pieces = sum(sales, (sale) => qty(sale.lines) - qty(sale.back?.lines));
-  const total = sum(real, (sale) => sale.total - (sale.back?.credit ?? 0));
+  // The same money as in the profit: after returns and without tax.
+  const total = profit(shop, period).sales;
   return {
     sales: real.length,
     pieces,
@@ -112,12 +131,18 @@ export function sleeping(shop, days = 45, now = Date.now()) {
     .sort((a, b) => b.value - a.value);
 }
 
+// First stock, a delivery, or new clothes that came in through a count. An older count does not say "new",
+// but then the very first move of a size was one.
+const isArrival = (m, isFirst) => ['start', 'receive'].includes(m.type) || (m.type === 'count' && m.qty > 0 && (isFirst || m.why === 'new'));
+
 // Of everything we had, how much did we sell? Over 60% in a season is healthy for clothes.
 export function sellThrough(shop, period, product, sold) {
   const own = Object.values(shop.variants).filter((v) => v.product === product);
-  const moves = own.flatMap((v) => shop.stock[v.id]?.moves ?? []).filter((m) => m.place !== 'bad' && inside(period)(m));
+  const all = own.map((v) => shop.stock[v.id]?.moves ?? []);
+  const firsts = new Set(all.map(([first]) => first));
+  const moves = all.flat().filter((m) => m.place !== 'bad' && inside(period)(m));
   const before = sum(own, (v) => stockOf(shop, v.id).all) - sum(moves, (m) => m.qty);
-  const arrived = sum(moves.filter((m) => ['start', 'receive'].includes(m.type)), (m) => m.qty);
+  const arrived = sum(moves.filter((m) => isArrival(m, firsts.has(m))), (m) => m.qty);
   const had = before + arrived;
   return had > 0 ? Math.min(100, Math.max(0, Math.round((sold / had) * 100))) : 0;
 }
