@@ -12,9 +12,9 @@
 | Bring back | Return or exchange from the old receipt, back to the shelf or marked as damaged |
 | Set aside | Customer pays part now and collects later. The piece leaves the shelf |
 | Stock | Size and colour table, shop floor and storeroom, move, count, correct, low stock, history, labels |
-| Buy | Suppliers, orders, goods received, money owed, payments |
+| Buy | Suppliers, orders, part deliveries, transport cost, money owed, payments |
 | Customers | Phone, what they bought, member discount |
-| Money | Open and close the day, expenses, move cash to the bank, profit, what the shop owns and owes |
+| Money | Open and close the day, expenses, move money, check each wallet, profit, what the shop owns and owes |
 | Staff | Cashier, manager, owner. A manager approves big discounts and refunds |
 | Make it yours | Shop name, colours, layout, payment types, tax, rounding, discount limit, backup and restore |
 
@@ -34,7 +34,8 @@ A mistake is fixed with a new record, so the history always tells the truth. Eve
 - Money is a whole number of kyats. Percent discounts round down.
 - A discount on the whole sale is shared over the lines so the parts add up exactly. This makes returns fair.
 - Every record that touches money writes entries that add up to zero (double entry). If they do not, it is not saved.
-- Stock is valued at average cost. The last piece takes whatever value is left, so nothing stays behind.
+- Stock is valued at average cost. Transport is shared into it. The last piece takes whatever value is left, so nothing stays behind.
+- Damaged pieces leave the shelf at once and their cost becomes a loss. They can still go back to the supplier.
 - Cash can round down to 50 Ks. Other payments are exact. Prices already include tax.
 
 ### One example in numbers
@@ -54,10 +55,11 @@ The customer brings back one shirt: they get 34,200, half of 68,400. If a shirt 
 | Problem | What happens |
 |---|---|
 | Power cut while paying | The record is saved whole or not at all. "Paid" shows only after it is saved |
+| A sale happens while we count | The count remembers what the system said at that moment, so the sale is not called a loss |
 | Two tabs open | Only one can write at a time. It reads the other tab's records first |
-| The system says 0 but the shirt is in your hand | The sale can go on after a clear warning, and the line shows up in "Check stock" |
+| The system says 0 but the shirt is in your hand | The till asks first. With a manager's PIN it writes the piece in as "found", then sells it, so stock never goes below zero |
 | Wrong count | A second count makes a new record. The old one stays |
-| Browser data deleted | Only a backup file brings it back. The app reminds you to save one |
+| Browser data deleted | Only a backup file brings it back. Setup shows the date of the last one |
 | Backup file is broken | It is checked completely before anything is replaced |
 
 ## What it does not do
@@ -69,10 +71,10 @@ The customer brings back one shirt: they get 34,200, half of 68,400. If a shirt 
 
 ## Done means
 
-- [ ] Rules have tests: discounts, change, returns, exchange, average cost, set aside, day close, permissions, double tap, broken backup
-- [ ] After thousands of random actions the accounts still balance and stock equals its history
-- [ ] A whole day works on screen: open, sell, exchange, receive, count, spend, close
-- [ ] Clean at 360, 768, 1280 and 1440 px, by touch and by keyboard
-- [ ] Works after the internet is turned off
-- [ ] Five shops look and work differently on the same engine
+- [x] Rules have tests: discounts, change, returns, exchange, average cost, set aside, day close, permissions, double tap, broken backup
+- [x] After thousands of random actions the accounts still balance and stock equals its history
+- [x] A whole day works on screen: open, sell, exchange, receive, count, spend, close
+- [x] Clean at 360, 768, 1280 and 1440 px, by touch and by keyboard
+- [x] Works after the internet is turned off
+- [x] Five shops look and work differently on the same engine
 - [ ] Another developer reviewed the code

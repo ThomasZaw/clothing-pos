@@ -1,0 +1,154 @@
+import { html, useEffect, useState } from '../vendor/preact-htm.js';
+import * as rules from '../engine/rules.js';
+import { format } from '../engine/money.js';
+import { openDay } from '../engine/state.js';
+import { clock, cx, Empty, Field, Icon, Ks, many, Money, Photo, Pick, Rolling, Sheet, Stepper, variantName } from './parts.js';
+import { CustomerPicker } from './people.js';
+import { SetAside } from './aside.js';
+import { newCart, useShop } from './store.js';
+
+export function Bill({ open, onClose, onPay }) {
+  const { shop, cart, setCart, act, say } = useShop();
+  const [editing, setEditing] = useState(null);
+  const [sheet, setSheet] = useState(null);
+  const priced = rules.priceCart(shop, cart);
+  const back = cart.back && rules.returnValue(shop.sales.get(cart.back.sale), cart.back.lines);
+  const credit = back ? back.reduce((n, l) => n + l.total, 0) : 0;
+  const due = priced.total - credit;
+  const held = Object.values(shop.held);
+  const isEmpty = !cart.lines.length && !back;
+  const saved = priced.gross - priced.total;
+
+  const change = (variant, changes) =>
+    setCart((old) => ({
+      ...old,
+      lines: old.lines.map((l) => (l.variant === variant ? { ...l, ...changes } : l)).filter((l) => l.qty > 0),
+    }));
+
+  function remove(line) {
+    const before = cart;
+    change(line.variant, { qty: 0 });
+    setEditing(null);
+    say('Removed.', 'good', () => setCart(before));
+  }
+  function clear() {
+    const before = cart;
+    setCart(newCart());
+    say('Bill cleared.', 'good', () => setCart(before));
+  }
+  async function hold() {
+    if (await act(rules.hold, { cart, pieces: cart.lines.length, total: due })) setCart(newCart());
+  }
+  async function takeBack(item) {
+    if (await act(rules.unhold, { id: item.id })) setCart({ ...item.cart, id: crypto.randomUUID() });
+    setSheet(null);
+  }
+  function pay() {
+    if (!openDay(shop)) return say('Open the day first. You will find it in Money.', 'bad');
+    onPay();
+  }
+  useEffect(() => {
+    const keys = (event) => {
+      if (event.key !== 'F9' || isEmpty || document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      pay();
+    };
+    addEventListener('keydown', keys);
+    return () => removeEventListener('keydown', keys);
+  });
+
+  return html`
+    <aside class=${cx('bill', open && 'open')} aria-label="Bill">
+      <header class="bill-top">
+        <button class="round only-phone" onClick=${onClose} aria-label="Back"><${Icon} name="back" /></button>
+        <p class="bill-shop">${shop.settings.name}</p>
+        ${held.length > 0 && html`<button class="plain" onClick=${() => setSheet('held')}>${held.length} on hold</button>`}
+        ${!isEmpty && html`<button class="plain" onClick=${clear}>Clear</button>`}
+      </header>
+
+      <div class="bill-lines">
+        ${isEmpty && html`<${Empty} title="Ready for the next customer">Tap a piece, or scan its tag.<//>`}
+        ${back?.map((line) => html`<div class="bill-line back" key=${`back-${line.index}`}>
+          <${Photo} of=${shop.variants[line.variant].photo} />
+          <span class="bill-name">${shop.products[shop.variants[line.variant].product].name}
+            <small>${line.qty > 1 ? `${line.qty} coming back` : 'Coming back'}</small></span>
+          <span class="number">${format(-line.total)}</span>
+        </div>`)}
+        ${priced.lines.map((line) => {
+          const variant = shop.variants[line.variant];
+          const isOpen = editing === line.variant;
+          return html`<div class=${cx('bill-line', isOpen && 'open')} key=${line.variant}>
+            <button class="bill-tap" aria-expanded=${isOpen} onClick=${() => setEditing(isOpen ? null : line.variant)}>
+              <${Photo} of=${variant.photo} />
+              <span class="bill-name">${shop.products[variant.product].name}
+                <small>${variantName(variant)}${line.qty > 1 ? `, ${line.qty} pieces` : ''}</small></span>
+              <span class="number">${line.net < line.gross && html`<s>${format(line.gross)}</s>`}${format(line.net)}</span>
+            </button>
+            ${isOpen && html`<div class="bill-edit">
+              <${Stepper} value=${line.qty} min=${1} onChange=${(qty) => change(line.variant, { qty })} label="Pieces" />
+              <${Pick} small label="Discount" value=${line.off?.value ?? 0}
+                onPick=${(value) => change(line.variant, { off: value ? { kind: 'percent', value } : null })}
+                options=${[[0, 'Full'], [10, '10%'], [20, '20%']]} />
+              <button class="round" onClick=${() => remove(line)} aria-label="Remove"><${Icon} name="trash" /></button>
+            </div>`}
+          </div>`;
+        })}
+      </div>
+
+      ${!isEmpty && html`<div class="bill-foot">
+        <div class="bill-extra">
+          <button class="line-button" onClick=${() => setSheet('customer')}>
+            <span>${cart.customer ? shop.customers[cart.customer].name : 'Add customer'}</span>
+            ${priced.member && html`<b>${priced.member.name}, ${priced.member.percent}% off</b>`}
+          </button>
+          <button class="line-button" onClick=${() => setSheet('discount')}>
+            <span>${saved > 0 ? 'Discount' : 'Add discount'}</span>
+            ${saved > 0 && html`<b class="number">${format(-saved)}</b>`}
+          </button>
+        </div>
+        <div class="bill-total"><span>${due < 0 ? 'Give back' : 'Total'}</span><b><${Rolling} of=${Math.abs(due)} /></b></div>
+        <div class="bill-actions">
+          <button class="second" onClick=${hold} disabled=${Boolean(back)}>Hold</button>
+          <button class="second" onClick=${() => setSheet('aside')} disabled=${Boolean(back)}>Set aside</button>
+          <button class="main pay" onClick=${pay}>${due < 0 ? 'Give money back' : 'Pay'}</button>
+        </div>
+      </div>`}
+    </aside>
+
+    ${sheet === 'customer' && html`<${CustomerPicker} onClose=${() => setSheet(null)}
+      onPick=${(customer) => { setCart({ customer }); setSheet(null); }} />`}
+    ${sheet === 'discount' && html`<${Discount} cart=${cart} onClose=${() => setSheet(null)}
+      onSave=${(off) => { setCart({ off }); setSheet(null); }} />`}
+    ${sheet === 'aside' && html`<${SetAside} total=${priced.total} onClose=${() => setSheet(null)} />`}
+    ${sheet === 'held' && html`<${Sheet} title="On hold" onClose=${() => setSheet(null)}>
+      <ul class="list">${held.map((item) => html`<li>
+        <button class="list-row" onClick=${() => takeBack(item)} disabled=${!isEmpty}>
+          <span>${shop.customers[item.cart.customer]?.name ?? 'No name'}<small>${clock(item.at)}, ${many(item.pieces, 'piece')}</small></span>
+          <b><${Ks} of=${item.total} /></b>
+        </button></li>`)}</ul>
+      ${!isEmpty && html`<p class="quiet">Finish or hold the bill you have open first.</p>`}
+    <//>`}`;
+}
+
+function Discount({ cart, onSave, onClose }) {
+  const [kind, setKind] = useState(cart.off?.kind ?? 'percent');
+  const [value, setValue] = useState(cart.off?.value ?? 0);
+  const save = (event) => {
+    event.preventDefault();
+    onSave(value ? { kind, value } : null);
+  };
+  return html`<${Sheet} title="Discount on everything" onClose=${onClose}>
+    <form class="stack" onSubmit=${save}>
+      <${Pick} label="Kind" value=${kind} onPick=${(k) => { setKind(k); setValue(0); }}
+        options=${[['percent', 'Percent'], ['amount', 'Kyats']]} />
+      ${kind === 'percent'
+        ? html`<${Field} label="Percent off"><input type="number" min="0" max="100" value=${value || ''}
+            onInput=${(e) => setValue(Math.min(100, Math.max(0, Math.floor(e.target.value))))} autofocus /><//>`
+        : html`<${Money} label="Kyats off" value=${value} onInput=${setValue} autofocus />`}
+      <div class="row end">
+        ${cart.off && html`<button type="button" class="plain" onClick=${() => onSave(null)}>Remove discount</button>`}
+        <button class="main">Use it</button>
+      </div>
+    </form>
+  <//>`;
+}

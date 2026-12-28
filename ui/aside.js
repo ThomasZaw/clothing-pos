@@ -1,0 +1,43 @@
+import { html, useState } from '../vendor/preact-htm.js';
+import * as rules from '../engine/rules.js';
+import { format } from '../engine/money.js';
+import { Field, Ks, Money, Pick, Sheet } from './parts.js';
+import { WAYS } from './receipt.js';
+import { newCart, useShop } from './store.js';
+
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+const dateText = (at) => new Date(at).toLocaleDateString('en-CA');
+
+// The customer pays a part now. The piece waits for them, and nobody else can buy it.
+export function SetAside({ total, onClose }) {
+  const { shop, cart, setCart, act, say } = useShop();
+  const [amount, setAmount] = useState(Math.ceil(total / 5 / 1000) * 1000);
+  const [way, setWay] = useState('cash');
+  const [until, setUntil] = useState(dateText(Date.now() + 2 * WEEK));
+  const [id] = useState(crypto.randomUUID());
+  const customer = shop.customers[cart.customer];
+
+  async function save(event) {
+    event.preventDefault();
+    const collectBy = new Date(`${until}T18:00`).getTime();
+    const { customer: who, lines, off } = cart;
+    if (!(await act(rules.aside, { customer: who, lines, off, payments: [{ way, amount }], collectBy }, id))) return;
+    setCart(newCart());
+    say(`Kept for ${customer.name}.`);
+    onClose();
+  }
+  if (!customer) {
+    return html`<${Sheet} title="Set aside" onClose=${onClose}>
+      <p>Add the customer to this bill first, so we know who to call.</p>
+      <div class="row end"><button class="main" onClick=${onClose}>Back to the bill</button></div>
+    <//>`;
+  }
+  return html`<${Sheet} title=${`Set aside for ${customer.name}`} onClose=${onClose}>
+    <form class="stack" onSubmit=${save}>
+      <${Money} label="Pays now" value=${amount} onInput=${setAmount} hint=${`${format(Math.max(0, total - amount))} Ks to pay later.`} />
+      <${Pick} label="How" value=${way} onPick=${setWay} options=${shop.settings.ways.map((w) => [w, WAYS[w]])} />
+      <${Field} label="Collect before"><input type="date" value=${until} min=${dateText(Date.now())} onInput=${(e) => setUntil(e.target.value)} required /><//>
+      <div class="row end"><button class="main">Take <${Ks} of=${amount} /></button></div>
+    </form>
+  <//>`;
+}

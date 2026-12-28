@@ -1,0 +1,84 @@
+import { html, useState } from '../vendor/preact-htm.js';
+import * as rules from '../engine/rules.js';
+import { sum } from '../engine/money.js';
+import { stockOf } from '../engine/state.js';
+import { cx, Empty, Ks, many, Photo, Pick, Stepper, Text, useScanner, variantName } from './parts.js';
+import { useShop } from './store.js';
+
+// Count one group at a time. The person counting does not see our number until the end,
+// because people tend to "find" the number they expect.
+export function Count() {
+  const { shop, act, say } = useShop();
+  const groups = [...new Set(Object.values(shop.products).map((p) => p.group))];
+  const [place, setPlace] = useState('shop');
+  const [group, setGroup] = useState(groups[0]);
+  const [counted, setCounted] = useState({});
+  const [checking, setChecking] = useState(false);
+  const [note, setNote] = useState('');
+  const [asZero, setAsZero] = useState(false);
+  const [id, setId] = useState(crypto.randomUUID());
+  const variants = Object.values(shop.variants).filter((v) => v.active && shop.products[v.product].group === group);
+
+  // I remember what the system said when this piece was counted, so later sales are not called a loss.
+  const set = (variant, n) =>
+    setCounted((old) => ({ ...old, [variant.id]: { counted: n, expected: stockOf(shop, variant.id)[place] } }));
+  const restart = (change) => {
+    setCounted({});
+    setAsZero(false);
+    setChecking(false);
+    setId(crypto.randomUUID());
+    change();
+  };
+  useScanner((code) => {
+    const variant = variants.find((v) => v.code === code);
+    if (!variant) return say('That tag is not in this group.', 'bad');
+    set(variant, (counted[variant.id]?.counted ?? 0) + 1);
+  });
+
+  const skipped = variants.filter((v) => !counted[v.id]);
+  // Forgetting a shelf must not wipe its stock, so skipped sizes only count as 0 when someone says so.
+  const lines = variants.filter((v) => asZero || counted[v.id]).map((variant) => {
+    const line = counted[variant.id] ?? { counted: 0, expected: stockOf(shop, variant.id)[place] };
+    const difference = line.counted - line.expected;
+    return { variant, ...line, difference, value: difference * rules.averageCost(shop, variant.id) };
+  });
+  const wrong = lines.filter((l) => l.difference);
+
+  async function save() {
+    const input = { place, note, lines: lines.map((l) => ({ variant: l.variant.id, counted: l.counted, expected: l.expected })) };
+    if (!(await act(rules.count, input, id))) return;
+    say('Count saved. The stock is correct now.');
+    restart(() => setNote(''));
+  }
+
+  if (checking) {
+    return html`<div class="narrow">
+      <h2>${wrong.length ? `${many(wrong.length, 'difference')} found` : 'Everything matches'}</h2>
+      ${skipped.length > 0 && html`<label class="check"><input type="checkbox" checked=${asZero}
+        onChange=${(e) => setAsZero(e.target.checked)} /> ${many(skipped.length, 'size')} not counted. We have none of them.</label>`}
+      <ul class="list">${wrong.map((l) => html`<li class="list-row flat">
+        <${Photo} of=${l.variant.photo} />
+        <span>${shop.products[l.variant.product].name}<small>${variantName(l.variant)}</small></span>
+        <span class="quiet">${l.expected} in the system, ${l.counted} counted</span>
+        <b class=${cx('number', l.difference < 0 && 'alert')}>${l.difference > 0 ? '+' : ''}${l.difference}</b></li>`)}</ul>
+      ${wrong.length > 0 && html`<p class="bill-total"><span>Difference at cost</span><b><${Ks} of=${sum(wrong, (l) => l.value)} /></b></p>
+        <${Text} label="Note" value=${note} onInput=${setNote} hint="For example: two found behind the shelf." />`}
+      <div class="row end"><button class="plain" onClick=${() => setChecking(false)}>Count again</button>
+        <button class="main" onClick=${save}>Save the count</button></div>
+    </div>`;
+  }
+  return html`
+    <div class="tools">
+      <${Pick} small label="Place" value=${place} onPick=${(p) => restart(() => setPlace(p))} options=${[['shop', 'Shop floor'], ['store', 'Storeroom']]} />
+      <${Pick} small label="Group" value=${group} onPick=${(g) => restart(() => setGroup(g))} options=${groups.map((g) => [g, g])} />
+    </div>
+    <p class="quiet">Scan each tag, or tap plus.</p>
+    <ul class="list">${variants.map((variant) => html`<li class="list-row flat" key=${variant.id}>
+      <${Photo} of=${variant.photo} />
+      <span>${shop.products[variant.product].name}<small>${variantName(variant)}</small></span>
+      <${Stepper} value=${counted[variant.id]?.counted ?? 0} onChange=${(n) => set(variant, n)} label=${variantName(variant)} />
+    </li>`)}</ul>
+    ${!variants.length && html`<${Empty} title="Nothing in this group" />`}
+    <div class="stick"><span>${many(sum(lines, (l) => l.counted), 'piece')} counted</span>
+      <button class="main" disabled=${!lines.length} onClick=${() => setChecking(true)}>Compare</button></div>`;
+}

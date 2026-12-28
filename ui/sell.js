@@ -1,0 +1,220 @@
+import { html, useEffect, useMemo, useRef, useState } from '../vendor/preact-htm.js';
+import * as rules from '../engine/rules.js';
+import { priceOf, stockOf } from '../engine/state.js';
+import { Bill } from './bill.js';
+import { Chooser, SizeButtons, ColourPick, useChoice } from './chooser.js';
+import { cx, Empty, Icon, Ks, many, Photo, Rolling, useScanner, variantName } from './parts.js';
+import { Pay } from './pay.js';
+import { useShop } from './store.js';
+
+const variantsOf = (shop, product) =>
+  Object.values(shop.variants).filter((v) => v.product === product.id && v.active);
+
+export function useAdd() {
+  const { cart, setCart, shop, say } = useShop();
+  return (variant) => {
+    const inCart = cart.lines.find((l) => l.variant === variant.id)?.qty ?? 0;
+    setCart((old) => {
+      const same = old.lines.find((l) => l.variant === variant.id);
+      const lines = same
+        ? old.lines.map((l) => (l === same ? { ...l, qty: l.qty + 1 } : l))
+        : [...old.lines, { variant: variant.id, qty: 1, off: null }];
+      return { ...old, lines };
+    });
+    const { shop: floor, store } = stockOf(shop, variant.id);
+    if (inCart >= floor + store) say('The system shows none left. Check that you really have it.', 'bad');
+    else if (inCart >= floor) say('Get this one from the storeroom.');
+  };
+}
+
+function search(shop, text, group) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  return Object.values(shop.products).filter((product) => {
+    if (!product.active || (group && !words.length && product.group !== group)) return false;
+    const about = [product.name, product.group, ...variantsOf(shop, product).map((v) => v.colourName)];
+    const all = about.join(' ').toLowerCase();
+    return words.every((word) => all.includes(word));
+  });
+}
+
+export function Sell() {
+  const { shop, cart, say } = useShop();
+  const { look } = shop.settings;
+  const [text, setText] = useState('');
+  const [group, setGroup] = useState('');
+  const [open, setOpen] = useState(null);
+  const [paying, setPaying] = useState(false);
+  const [billOpen, setBillOpen] = useState(false);
+  const add = useAdd();
+
+  const products = search(shop, text, group);
+  const groups = [...new Set(Object.values(shop.products).map((p) => p.group))];
+  const pieces = cart.lines.reduce((n, l) => n + l.qty, 0);
+
+  function scan(code) {
+    const variant = Object.values(shop.variants).find((v) => v.code === code && v.active);
+    if (!variant) return say(`No item has the barcode ${code}.`, 'bad');
+    add(variant);
+    setText('');
+  }
+  useScanner(scan);
+
+  // Enter in the search field works like a scan, or takes the only item found.
+  function enter(event) {
+    event.preventDefault();
+    if (/^\d{6,}$/.test(text)) return scan(text);
+    if (products.length === 1) choose(products[0]);
+  }
+  function choose(product) {
+    const variants = variantsOf(shop, product);
+    if (variants.length > 1) return setOpen(product);
+    add(variants[0]);
+    setText('');
+  }
+
+  const View = { cloth: Showcase, scan: FastList }[look] ?? Grid;
+  return html`
+    <div class="sell">
+      <section class="goods" aria-label="Clothes">
+        <form class="find" onSubmit=${enter} role="search">
+          <${Icon} name=${look === 'scan' ? 'scan' : 'search'} />
+          <input value=${text} onInput=${(e) => setText(e.target.value)} placeholder="Search or scan"
+            aria-label="Search or scan" autocomplete="off" />
+          ${text && html`<button type="button" class="round" onClick=${() => setText('')} aria-label="Clear">
+            <${Icon} name="close" /></button>`}
+        </form>
+        <nav class="groups" aria-label="Groups">
+          ${['', ...groups].map((name) => html`
+            <button aria-pressed=${group === name && !text} onClick=${() => { setGroup(name); setText(''); }}>
+              ${name || 'All'}</button>`)}
+        </nav>
+        ${products.length
+          ? html`<${View} products=${products} onChoose=${choose} />`
+          : html`<${Empty} title="Nothing matches">Try a shorter word, or scan the tag.<//>`}
+      </section>
+      <${Bill} open=${billOpen} onClose=${() => setBillOpen(false)} onPay=${() => setPaying(true)} />
+      ${pieces > 0 || cart.back ? html`
+        <button class="bill-bar" onClick=${() => setBillOpen(true)}>
+          <span>${many(pieces, 'piece')}</span>
+          <b><${Rolling} of=${rules.priceCart(shop, cart).total} /></b>
+          <span>See the bill</span>
+        </button>` : null}
+      ${open && html`<${Chooser} product=${open} variants=${variantsOf(shop, open)} onAdd=${add}
+        onClose=${() => setOpen(null)} />`}
+      ${paying && html`<${Pay} onClose=${() => { setPaying(false); setBillOpen(false); }} />`}
+    </div>`;
+}
+
+function Price({ product }) {
+  if (!product.salePrice) return html`<span class="price"><${Ks} of=${product.price} /></span>`;
+  return html`<span class="price"><s>${product.price.toLocaleString('en')}</s> <em><${Ks} of=${product.salePrice} /></em></span>`;
+}
+
+function Grid({ products, onChoose }) {
+  const { shop } = useShop();
+  return html`<ul class="grid">
+    ${products.map((product, i) => {
+      const variants = variantsOf(shop, product);
+      const colours = [...new Map(variants.map((v) => [v.colour, v])).values()];
+      const left = variants.reduce((n, v) => n + stockOf(shop, v.id).free, 0);
+      const hero = colours[i % colours.length];
+      return html`<li key=${product.id}>
+        <button class=${cx('tile', !left && 'gone')} style=${`--dye:${hero.hex}`} onClick=${() => onChoose(product)}>
+          <${Photo} of=${hero.photo} />
+          <span class="tile-name">${product.name}</span>
+          <${Price} product=${product} />
+          ${left === 0 && html`<span class="tile-note">None left</span>`}
+          ${left > 0 && left <= 3 && html`<span class="tile-note">${left} left</span>`}
+        </button>
+      </li>`;
+    })}
+  </ul>`;
+}
+
+// Silk is sold one piece at a time, so the piece gets the whole table.
+function Showcase({ products }) {
+  const { shop } = useShop();
+  const [id, setId] = useState(products[0].id);
+  const product = products.find((p) => p.id === id) ?? products[0];
+  const list = useRef();
+  const move = (event) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = (products.indexOf(product) + step + products.length) % products.length;
+    setId(products[next].id);
+    list.current.children[next].firstElementChild.focus();
+  };
+  return html`<div class="showcase">
+    <ul class="names" ref=${list} onKeyDown=${move}>
+      ${products.map((p) => html`<li key=${p.id}>
+        <button aria-pressed=${p === product} onClick=${() => setId(p.id)}>
+          <span>${p.name}</span><${Price} product=${p} />
+        </button>
+      </li>`)}
+    </ul>
+    <${Stage} key=${product.id} product=${product} variants=${variantsOf(shop, product)} />
+  </div>`;
+}
+
+function Stage({ product, variants }) {
+  const add = useAdd();
+  const { colours, colour, setColour, sizes } = useChoice(variants);
+  return html`<div class="stage">
+    <div class="table"><${Photo} key=${colour.colour} of=${colour.photo} alt=${`${product.name}, ${colour.colourName}`} /></div>
+    <div class="stage-side">
+      <p class="stage-price"><${Ks} of=${priceOf(product)} /></p>
+      ${colours.length > 1 && html`<${ColourPick} colours=${colours} value=${colour} onPick=${setColour} />`}
+      <${SizeButtons} sizes=${sizes} onPick=${add} />
+    </div>
+  </div>`;
+}
+
+// The outlet counter: type two letters, use the arrows, press Enter. The list is every size, not every product.
+function FastList({ products }) {
+  const { shop } = useShop();
+  const add = useAdd();
+  const rows = useMemo(
+    () => products.flatMap((product) => variantsOf(shop, product).map((variant) => ({ product, variant }))),
+    [products.map((p) => p.id).join(), shop.seen.size],
+  );
+  const [at, setAt] = useState(0);
+  const body = useRef();
+  useEffect(() => setAt(0), [products.length]);
+  useEffect(() => {
+    const keys = (event) => {
+      if (document.querySelector('dialog[open]')) return;
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (step) {
+        event.preventDefault();
+        const next = Math.max(0, Math.min(rows.length - 1, at + step));
+        setAt(next);
+        body.current.children[next]?.scrollIntoView({ block: 'nearest' });
+      }
+      if (event.key === 'Insert' || (event.key === 'Enter' && event.shiftKey)) {
+        event.preventDefault();
+        if (rows[at]) add(rows[at].variant);
+      }
+    };
+    addEventListener('keydown', keys);
+    return () => removeEventListener('keydown', keys);
+  });
+  return html`
+    <div class="fast">
+      <table>
+        <thead><tr><th>Barcode</th><th>Item</th><th>Left</th><th>Price</th></tr></thead>
+        <tbody ref=${body}>
+          ${rows.map(({ product, variant }, i) => {
+            const { free } = stockOf(shop, variant.id);
+            return html`<tr key=${variant.id} class=${cx(i === at && 'at', !free && 'gone')} onClick=${() => { setAt(i); add(variant); }}>
+              <td>${variant.code}</td>
+              <td><button>${product.name} <span>${variantName(variant)}</span></button></td>
+              <td>${free}</td>
+              <td>${priceOf(product).toLocaleString('en')}</td>
+            </tr>`;
+          })}
+        </tbody>
+      </table>
+    </div>
+    <p class="keys-help"><kbd>↑</kbd><kbd>↓</kbd> choose <kbd>Shift</kbd><kbd>Enter</kbd> add <kbd>F9</kbd> pay</p>`;
+}

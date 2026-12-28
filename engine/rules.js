@@ -86,6 +86,7 @@ export function returnValue(sale, lines) {
   onlyOnce(lines);
   return lines.map(({ index, qty }) => {
     const line = sale.lines[index];
+    if (!line) stop('Choose a piece from this receipt.');
     if (!isPieces(qty) || qty > line.qty - line.gone) stop('That is more than the customer bought.');
     const part = (amount) => partOf(amount, line.qty, line.gone, qty);
     return { index, qty, variant: line.variant, total: part(line.total), tax: part(line.tax), cost: part(line.cost) };
@@ -191,11 +192,16 @@ function takeBack(shop, by, cart, book) {
   return { lines, credit: total('total'), tax: total('tax'), cost: total('cost'), lost };
 }
 
+const nameOf = (shop, id) => {
+  const { product, colourName, size } = shop.variants[id];
+  return `${shop.products[product].name}, ${colourName}, ${size}`;
+};
+
 // The shirt is in our hand but the system says zero. A manager agrees, I correct the count, then sell it.
 function findMissing(shop, by, cart, book, { variant, qty }) {
   const missing = qty - book.left(variant, 'shop') - book.left(variant, 'store');
   if (missing <= 0) return 0;
-  if (!cart.sellAnyway) stop(`The system shows ${qty - missing} left.`, 'oversell');
+  if (!cart.sellAnyway) stop(`The system shows ${qty - missing} left of ${nameOf(shop, variant)}.`, 'oversell');
   mustBe(shop, by, 'oversell', cart.approvedBy);
   const value = missing * (shop.lastCost[variant] ?? 0);
   book.put(variant, 'shop', missing, value);
@@ -237,15 +243,17 @@ function giveMoney(shop, amount, payments = []) {
 
 // ---------- Setting aside ----------
 
-export function aside(shop, by, { customer, lines, off, payments, collectBy }) {
+export function aside(shop, by, { customer, lines, off, payments, collectBy, approvedBy }) {
   mustBeOpen(shop);
   if (!shop.customers[customer]) stop('Choose the customer first, so we know who to call.');
   const priced = priceCart(shop, { customer, lines, off });
-  if (isBigDiscount(shop, priced)) mustBe(shop, by, 'bigDiscount');
+  if (isBigDiscount(shop, priced)) mustBe(shop, by, 'bigDiscount', approvedBy);
   const book = openBook(shop);
   for (const { variant, qty } of priced.lines) {
-    if (book.left(variant, 'shop') < qty) stop('Only pieces on the shop floor can be set aside.');
-    book.shift(variant, 'shop', 'aside', qty);
+    const onFloor = Math.min(qty, book.left(variant, 'shop'));
+    if (qty - onFloor > book.left(variant, 'store')) stop(`We do not have ${qty} of ${nameOf(shop, variant)}.`);
+    if (onFloor) book.shift(variant, 'shop', 'aside', onFloor);
+    if (qty > onFloor) book.shift(variant, 'store', 'aside', qty - onFloor);
   }
   const amount = sum(payments, (p) => p.amount);
   if (amount <= 0 || amount >= priced.total) stop('The first payment must be less than the full price.');
@@ -255,7 +263,7 @@ export function aside(shop, by, { customer, lines, off, payments, collectBy }) {
   const promise = priced.member ? { kind: 'percent', value: priced.member.percent } : off;
   return {
     type: 'aside',
-    data: { customer, lines: kept, off: promise ?? null, total: priced.total, paid: amount, collectBy },
+    data: { customer, lines: kept, off: promise ?? null, total: priced.total, paid: amount, collectBy, ...(approvedBy && { approvedBy }) },
     moves: book.moves,
     entries: entries({ ...amounts, deposits: -amount }),
   };
@@ -384,6 +392,7 @@ export function receive(shop, by, { order: id, lines, place, freight = 0, freigh
 
   const costs = arrived.map(({ index, qty }) => {
     const line = from.lines[index];
+    if (!line) stop('Choose a line from this order.');
     if (!isPieces(qty) || qty > line.qty - line.got) stop('That is more than we ordered.');
     return line.cost * qty;
   });

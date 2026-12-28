@@ -1,0 +1,136 @@
+import { html, useState } from '../vendor/preact-htm.js';
+import * as rules from '../engine/rules.js';
+import { format, sum } from '../engine/money.js';
+import { lowStock } from '../engine/reports.js';
+import { PLACES, stockOf } from '../engine/state.js';
+import { Buying } from './buying.js';
+import { Count } from './count.js';
+import { Labels } from './labels.js';
+import { clock, cx, dayName, Empty, Icon, Ks, many, Photo, Pick, Sheet, Stepper, Text, variantName } from './parts.js';
+import { useShop } from './store.js';
+
+const VIEWS = [['pieces', 'Pieces'], ['count', 'Count'], ['buying', 'Buying'], ['labels', 'Labels']];
+
+export function Stock() {
+  const { allowed } = useShop();
+  const [view, setView] = useState('pieces');
+  const views = VIEWS.filter(([id]) => allowed('stock') || ['pieces', 'labels'].includes(id));
+  const View = { pieces: Pieces, count: Count, buying: Buying, labels: Labels }[view];
+  return html`<div class="page">
+    <header class="page-top"><h1>Stock</h1><${Pick} label="Stock" value=${view} onPick=${setView} options=${views} /></header>
+    <${View} />
+  </div>`;
+}
+
+function Pieces() {
+  const { shop, act, say, allowed } = useShop();
+  const [text, setText] = useState('');
+  const [openId, setOpen] = useState(null);
+  const active = Object.values(shop.variants).filter((v) => v.active);
+  const products = Object.values(shop.products)
+    .filter((p) => p.name.toLowerCase().includes(text.toLowerCase().trim()))
+    .map((product) => {
+      const own = active.filter((v) => v.product === product.id);
+      const stock = own.map((v) => stockOf(shop, v.id));
+      return { product, own, left: sum(stock, (s) => s.free), value: sum(stock, (s) => s.value) };
+    });
+  const low = lowStock(shop);
+  const empty = active.filter((v) => stockOf(shop, v.id).shop === 0 && stockOf(shop, v.id).store > 0);
+
+  async function fill() {
+    const lines = empty.map((v) => ({ variant: v.id, qty: Math.min(2, stockOf(shop, v.id).store) }));
+    if (await act(rules.move, { lines, from: 'store', to: 'shop' })) {
+      say(`${many(sum(lines, (l) => l.qty), 'piece')} moved to the shop floor.`);
+    }
+  }
+  return html`
+    <div class="facts">
+      <p><b>${format(sum(products, (p) => p.left))}</b> pieces</p>
+      ${allowed('reports') && html`<p><b><${Ks} of=${sum(products, (p) => p.value)} /></b> at cost</p>`}
+      <p><b>${low.length}</b> ${low.length === 1 ? 'size' : 'sizes'} running low</p>
+    </div>
+    ${empty.length > 0 && html`<div class="notice">
+      <p>${many(empty.length, 'size')} missing from the shop floor, but waiting in the storeroom.</p>
+      <button class="second" onClick=${fill}>Bring them out</button>
+    </div>`}
+    <div class="tools"><div class="find"><${Icon} name="search" /><input value=${text} onInput=${(e) => setText(e.target.value)}
+      placeholder="Find an item" aria-label="Find an item" /></div></div>
+    <ul class="list">
+      ${products.map(({ product, own, left, value }) => html`<li key=${product.id}>
+        <button class="list-row" onClick=${() => setOpen(product.id)}>
+          <${Photo} of=${own[0].photo} />
+          <span>${product.name}<small>${many(new Set(own.map((v) => v.colour)).size, 'colour')}, ${many(own.length, 'size')}</small></span>
+          ${allowed('reports') && html`<span class="quiet wide-only"><${Ks} of=${value} /></span>`}
+          <b>${left}<small> left</small></b>
+        </button></li>`)}
+    </ul>
+    ${!products.length && html`<${Empty} title="Nothing matches">Try a shorter word.<//>`}
+    ${openId && html`<${Matrix} product=${shop.products[openId]} onClose=${() => setOpen(null)} />`}`;
+}
+
+// Colour down the side, size across: the way every clothing shop thinks about stock.
+function Matrix({ product, onClose }) {
+  const { shop } = useShop();
+  const own = Object.values(shop.variants).filter((v) => v.product === product.id && v.active);
+  const colours = [...new Map(own.map((v) => [v.colour, v])).values()];
+  const sizes = [...new Set(own.map((v) => v.size))];
+  const [variant, setVariant] = useState(null);
+  return html`<${Sheet} title=${product.name} onClose=${onClose} wide>
+    <div class="scroll"><table class="matrix">
+      <thead><tr><td />${sizes.map((s) => html`<th scope="col">${s}</th>`)}</tr></thead>
+      <tbody>${colours.map((c) => html`<tr>
+        <th scope="row"><${Photo} of=${c.photo} /><span>${c.colourName}</span></th>
+        ${sizes.map((size) => {
+          const v = own.find((x) => x.colour === c.colour && x.size === size);
+          if (!v) return html`<td />`;
+          const { shop: floor, store, free } = stockOf(shop, v.id);
+          const isLow = free <= shop.settings.lowAt;
+          return html`<td><button aria-pressed=${v === variant} class=${cx(isLow && 'low')} onClick=${() => setVariant(v)}
+            aria-label=${`${c.colourName}, ${size}: ${floor} on the floor, ${store} in the storeroom`}>
+            <b>${floor}</b><small>+${store}</small></button></td>`;
+        })}
+      </tr>`)}</tbody>
+    </table></div>
+    ${variant ? html`<${OneSize} key=${variant.id} variant=${variant} />`
+      : html`<p class="quiet">The big number is on the shop floor. The small one is in the storeroom. Tap a size to move it or see its history.</p>`}
+  <//>`;
+}
+
+const WHY = { sale: 'Sold', receive: 'Arrived', count: 'Counted', move: 'Moved', aside: 'Set aside', damage: 'Damaged',
+  start: 'First stock', sendBack: 'Sent back', asideCancel: 'Set aside cancelled' };
+
+function OneSize({ variant }) {
+  const { shop, act, say, allowed } = useShop();
+  const stock = stockOf(shop, variant.id);
+  const [qty, setQty] = useState(1);
+  const [from, setFrom] = useState(stock.store ? 'store' : 'shop');
+  const [note, setNote] = useState('');
+  const to = from === 'store' ? 'shop' : 'store';
+  const history = (shop.stock[variant.id]?.moves ?? []).slice(-12).reverse();
+
+  async function move() {
+    if (await act(rules.move, { lines: [{ variant: variant.id, qty }], from, to })) say('Moved.');
+  }
+  async function damaged() {
+    if (await act(rules.damage, { variant: variant.id, place: from, qty, note })) {
+      say('Taken out of the stock.');
+      setNote('');
+    }
+  }
+  return html`<div class="one-size">
+    <h3>${variantName(variant)}</h3>
+    <div class="row">
+      <${Pick} small label="From" value=${from} onPick=${(place) => { setFrom(place); setQty(1); }}
+        options=${[['store', `Storeroom, ${stock.store}`], ['shop', `Shop floor, ${stock.shop}`]]} />
+      <${Stepper} value=${qty} min=${1} max=${Math.max(1, stock[from])} onChange=${setQty} label="Pieces" />
+      <button class="second" disabled=${!stock[from]} onClick=${move}>Move to ${PLACES[to].toLowerCase()}</button>
+    </div>
+    ${allowed('stock') && html`<div class="row">
+      <${Text} label="Damaged? Write what happened" value=${note} onInput=${setNote} />
+      <button class="second" disabled=${!note.trim() || !stock[from]} onClick=${damaged}>Take out</button>
+    </div>`}
+    <ul class="list small">${history.map((m) => html`<li class="list-row flat">
+      <span>${WHY[m.type]}<small>${dayName(m.at)}, ${clock(m.at)}, ${shop.staff[m.by]?.name}</small></span>
+      <span class="quiet">${PLACES[m.place]}</span><b class="number">${m.qty > 0 ? `+${m.qty}` : m.qty}</b></li>`)}</ul>
+  </div>`;
+}

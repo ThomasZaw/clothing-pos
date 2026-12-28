@@ -1,0 +1,8 @@
+/* Only the receipt or the tags go to the printer. A receipt fits 80 mm paper. */
+@page { margin: 4mm; }
+html, body { background: #fff; }
+.menu, .page-top, .tools, .done-words, .slot, .says, .split > section:first-child, .detail .row, .detail > .plain, .sell { display: none !important; }
+.app, .app > main, #app, body, .page, .detail, .pay-screen, .feed { display: block !important; height: auto; max-height: none; overflow: visible; padding: 0; }
+.receipt { width: 72mm; margin: 0; padding: 0; box-shadow: none; mask: none; animation: none !important; }
+.hole { box-shadow: none; border: 1px solid #999; background: none; }
+.tag { box-shadow: none; border: 1px solid #999; break-inside: avoid; }
