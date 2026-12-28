@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { balance, openDay, stockOf } from '../engine/state.js';
+import * as rules from '../engine/rules.js';
+import { cash, line, SCARF, SHIRT, smallShop } from './helpers.js';
+
+const refuses = (work, words) => assert.throws(work, (error) => words.test(error.message));
+
+test('a sale moves stock, money and cost together', () => {
+  const { shop, run } = smallShop();
+  const id = run(rules.sale, {
+    lines: [line(SHIRT, 2), line(SCARF)], off: { kind: 'percent', value: 10 }, payments: cash(90000),
+  });
+  assert.equal(shop.sales.get(id).change, 8100);
+  assert.equal(balance(shop, 'cash'), 181900);
+  assert.equal(balance(shop, 'sales'), -81900);
+  assert.equal(balance(shop, 'cost'), 48000);
+  assert.equal(stockOf(shop, SHIRT).shop, 3);
+});
+
+test('prices already include tax, and a full return takes the tax back', () => {
+  const { shop, run } = smallShop({ tax: 5 });
+  const id = run(rules.sale, { lines: [line(SHIRT, 2), line(SCARF)], payments: cash(100000) });
+  assert.equal(balance(shop, 'tax'), -4333);
+  const lines = [{ index: 0, qty: 2 }, { index: 1, qty: 1 }];
+  run(rules.sale, { lines: [], back: { sale: id, lines }, payments: [{ way: 'cash' }] });
+  assert.equal(balance(shop, 'tax'), 0);
+  assert.equal(balance(shop, 'cost'), 0);
+  assert.equal(balance(shop, 'cash'), 100000);
+});
+
+test('cash can round down, and the difference is written down', () => {
+  const { shop, run } = smallShop();
+  run(rules.sale, { lines: [line(SHIRT, 1, { kind: 'amount', value: 42 })], payments: cash(40000) });
+  assert.equal(balance(shop, 'cash'), 137950);
+  assert.equal(balance(shop, 'rounding'), 8);
+});
+
+test('the same tap twice is one sale', () => {
+  const { shop, run } = smallShop();
+  const cart = { lines: [line(SHIRT)], payments: cash(38000) };
+  run(rules.sale, cart, 'boss', 'tap');
+  run(rules.sale, cart, 'boss', 'tap');
+  assert.equal(shop.sales.size, 1);
+  assert.equal(stockOf(shop, SHIRT).all, 6);
+});
+
+test('nobody can bring back more than they bought', () => {
+  const { shop, run } = smallShop();
+  const id = run(rules.sale, { lines: [line(SHIRT, 2)], payments: cash(76000) });
+  const back = (qty) => ({ lines: [], back: { sale: id, lines: [{ index: 0, qty }] }, payments: [{ way: 'cash' }] });
+  refuses(() => rules.sale(shop, 'boss', back(3)), /more than the customer bought/);
+  run(rules.sale, back(1));
+  refuses(() => rules.sale(shop, 'boss', back(2)), /more than the customer bought/);
+  const twice = { lines: [], back: { sale: id, lines: [{ index: 0, qty: 1 }, { index: 0, qty: 1 }] } };
+  refuses(() => rules.sale(shop, 'boss', twice), /there twice/);
+});
+
+test('an exchange takes only the difference', () => {
+  const { shop, run } = smallShop();
+  const id = run(rules.sale, { lines: [line(SCARF)], payments: cash(15000) });
+  run(rules.sale, {
+    lines: [line(SHIRT)], back: { sale: id, lines: [{ index: 0, qty: 1 }] }, payments: cash(23000),
+  }, 'cashier');
+  assert.equal(balance(shop, 'cash'), 138000);
+  assert.equal(stockOf(shop, SCARF).shop, 4);
+});
+
+test('a cashier cannot hide a refund inside a small exchange', () => {
+  const { shop, run } = smallShop();
+  const id = run(rules.sale, { lines: [line(SHIRT)], payments: cash(38000) });
+  const cart = {
+    lines: [line(SCARF)], back: { sale: id, lines: [{ index: 0, qty: 1 }] }, payments: [{ way: 'cash' }],
+  };
+  refuses(() => rules.sale(shop, 'cashier', cart), /manager needs to approve/);
+  assert.ok(rules.sale(shop, 'cashier', { ...cart, approvedBy: 'manager' }));
+  refuses(() => rules.sale(shop, 'cashier', { ...cart, approvedBy: 'cashier' }), /manager/);
+});
+
+test('a damaged return is counted but worth nothing', () => {
+  const { shop, run } = smallShop();
+  const id = run(rules.sale, { lines: [line(SHIRT)], payments: cash(38000) });
+  const lines = [{ index: 0, qty: 1, damaged: true }];
+  run(rules.sale, { lines: [], back: { sale: id, lines }, payments: [{ way: 'cash' }] });
+  assert.equal(stockOf(shop, SHIRT).bad, 1);
+  assert.equal(stockOf(shop, SHIRT).all, 6);
+  assert.equal(balance(shop, 'loss'), 21000);
+});
+
+test('a big discount needs a manager, a member discount does not', () => {
+  const { shop, run } = smallShop({ levels: [{ name: 'Silk', from: 30000, percent: 20 }] });
+  const cart = { lines: [line(SHIRT)], off: { kind: 'percent', value: 15 }, payments: cash(38000) };
+  refuses(() => rules.sale(shop, 'cashier', cart), /manager/);
+  run(rules.sale, { lines: [line(SHIRT)], customer: 'c1', payments: cash(38000) }, 'cashier');
+  run(rules.sale, { lines: [line(SHIRT)], customer: 'c1', payments: cash(38000) }, 'cashier');
+  assert.equal([...shop.sales.values()].at(-1).total, 30400);
+});
+
+test('selling a piece the system cannot see needs approval and corrects the count', () => {
+  const { shop, run } = smallShop();
+  const cart = { lines: [line(SCARF, 5)], payments: cash(75000) };
+  refuses(() => rules.sale(shop, 'boss', cart), /shows 4 left/);
+  refuses(() => rules.sale(shop, 'cashier', { ...cart, sellAnyway: true }), /manager/);
+  run(rules.sale, { ...cart, sellAnyway: true });
+  assert.equal(stockOf(shop, SCARF).all, 0);
+  assert.equal(stockOf(shop, SCARF).value, 0);
+  assert.equal(balance(shop, 'loss'), -6000);
+});
+
+test('the caller cannot choose the price', () => {
+  const { shop } = smallShop();
+  const cart = { lines: [{ ...line(SHIRT), price: 1 }], payments: cash(38000) };
+  assert.equal(rules.sale(shop, 'boss', cart).data.total, 38000);
+});
+
+test('average cost mixes old and new, with transport inside', () => {
+  const { shop, run } = smallShop();
+  const order = run(rules.order, { supplier: 's1', lines: [{ variant: SCARF, qty: 4, cost: 8000 }] });
+  run(rules.receive, { order, lines: [{ index: 0, qty: 2 }], place: 'store', freight: 2000 });
+  assert.equal(stockOf(shop, SCARF).value, 42000);
+  assert.equal(shop.orders[order].open, true);
+  assert.equal(shop.orders[order].owed, 16000);
+  refuses(() => rules.receive(shop, 'boss', { order, lines: [{ index: 0, qty: 3 }], place: 'store' }), /ordered/);
+  run(rules.paySupplier, { order, amount: 16000, from: 'bank' });
+  assert.equal(balance(shop, 'suppliers'), 0);
+});
+
+test('setting aside, paying and collecting', () => {
+  const { shop, run } = smallShop();
+  const id = run(rules.aside, { customer: 'c1', lines: [line(SHIRT)], payments: [{ way: 'cash', amount: 10000 }] });
+  assert.deepEqual([stockOf(shop, SHIRT).shop, stockOf(shop, SHIRT).aside], [4, 1]);
+  assert.equal(balance(shop, 'sales'), 0);
+  run(rules.asidePay, { aside: id, payments: [{ way: 'kbz', amount: 8000 }] });
+  run(rules.product, {
+    id: 'shirt', name: 'shirt', group: 'Tops', price: 45000, active: true,
+    variants: [{ id: SHIRT, colour: 'sand', size: 'M', code: '2001', active: true }],
+  });
+  run(rules.asideCollect, { aside: id, payments: cash(20000) });
+  assert.equal(balance(shop, 'sales'), -38000);
+  assert.equal(balance(shop, 'deposits'), 0);
+  refuses(() => rules.asideCollect(shop, 'boss', { aside: id }), /already finished/);
+});
+
+test('cancelling a set-aside gives the money back, minus a fee', () => {
+  const { shop, run } = smallShop();
+  const id = run(rules.aside, { customer: 'c1', lines: [line(SHIRT)], payments: [{ way: 'cash', amount: 10000 }] });
+  run(rules.asideCancel, { aside: id, fee: 2000 });
+  assert.equal(balance(shop, 'cash'), 102000);
+  assert.equal(balance(shop, 'fees'), -2000);
+  assert.equal(stockOf(shop, SHIRT).shop, 5);
+});
+
+test('sales made while counting do not create false losses', () => {
+  const { shop, run } = smallShop();
+  const counted = { variant: SHIRT, expected: 5, counted: 5 };
+  run(rules.sale, { lines: [line(SHIRT)], payments: cash(38000) });
+  run(rules.count, { place: 'shop', lines: [counted] });
+  assert.equal(stockOf(shop, SHIRT).shop, 4);
+  run(rules.count, { place: 'shop', lines: [{ variant: SHIRT, expected: 4, counted: 3 }] });
+  assert.equal(balance(shop, 'loss'), 21000);
+});
+
+test('closing the day needs a reason when the cash is different', () => {
+  const { shop, run } = smallShop();
+  refuses(() => rules.close(shop, 'boss', { counted: 98000 }), /different/);
+  run(rules.close, { counted: 98000, note: 'Wrong change', toBank: 50000 });
+  assert.equal(openDay(shop), undefined);
+  assert.equal(balance(shop, 'cash'), 48000);
+  assert.equal(balance(shop, 'difference'), 2000);
+  refuses(() => rules.sale(shop, 'boss', { lines: [line(SHIRT)] }), /Open the day/);
+});
+
+test('staff can only do their own work', () => {
+  const { shop } = smallShop();
+  refuses(() => rules.expense(shop, 'cashier', { kind: 'rent', amount: 1, from: 'cash' }), /manager/);
+  refuses(() => rules.settings(shop, 'manager', { name: 'Mine' }), /owner/);
+  refuses(() => rules.staff(shop, 'boss', { ...shop.staff.boss, role: 'cashier' }), /at least one owner/);
+  refuses(() => rules.transfer(shop, 'boss', { from: 'cash', to: 'bank', amount: 999999 }), /not enough/);
+});
