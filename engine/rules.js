@@ -1,5 +1,5 @@
 import { entries, EXPENSES, POCKETS } from './ledger.js';
-import { isMoney, partOf, priceLines, percentOf, roundDown, settle, share, sum } from './money.js';
+import { isMoney, partOf, percentOf, plainDigits, priceLines, roundDown, settle, share, sum } from './money.js';
 import { balance, forSale, openDay, priceOf, stockOf } from './state.js';
 import { costOf, openBook } from './stockbook.js';
 
@@ -573,7 +573,7 @@ export function product(shop, by, item) {
 }
 
 export function customer(shop, by, item) {
-  const phone = item.phone?.replace(/\D/g, '') ?? '';
+  const phone = plainDigits(item.phone);
   if (!item.name?.trim()) stop('Enter the name.');
   if (phone.length < 7) stop('Check the phone number.');
   const same = Object.values(shop.customers).find((c) => c.phone === phone && c.id !== item.id);

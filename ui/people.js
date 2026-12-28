@@ -1,6 +1,6 @@
 import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
-import { format } from '../engine/money.js';
+import { format, plainDigits } from '../engine/money.js';
 import { cx, dayName, Empty, fullDate, Icon, Ks, Money, Photo, Pick, Sheet, Text, variantName } from './parts.js';
 import { Receipt, WAYS } from './receipt.js';
 import { useShop } from './store.js';
@@ -8,7 +8,7 @@ import { useShop } from './store.js';
 const find = (shop, text) => {
   const words = text.toLowerCase().trim();
   return Object.values(shop.customers)
-    .filter((c) => c.name.toLowerCase().includes(words) || c.phone.includes(words.replace(/\D/g, '') || '-'))
+    .filter((c) => c.name.toLowerCase().includes(words) || c.phone.includes(plainDigits(words) || '-'))
     .sort((a, b) => a.name.localeCompare(b.name));
 };
 

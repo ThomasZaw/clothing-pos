@@ -1,5 +1,5 @@
 import { html, useEffect, useRef, useState } from '../vendor/preact-htm.js';
-import { format } from '../engine/money.js';
+import { format, typedMoney } from '../engine/money.js';
 import { ICONS } from './icons.js';
 
 export const cx = (...names) => names.filter(Boolean).join(' ');
@@ -57,10 +57,13 @@ export function Text({ label, value, onInput, hint, ...rest }) {
 
 // Shows 45,600 while the value stays a plain number.
 export function Money({ label, value, onInput, hint, ...rest }) {
-  const read = (e) => onInput(Number(e.target.value.replace(/\D/g, '').slice(0, 11)));
+  const [text, setText] = useState('');
+  const read = (e) => { setText(e.target.value); onInput(typedMoney(e.target.value)); };
+  // While someone types 45,600.00 the dot has to stay, or the next zero would make it ten times more.
+  const shown = text.includes('.') && typedMoney(text) === value ? text : value ? format(value) : '';
   return html`<${Field} label=${label} hint=${hint}>
-    <input inputmode="numeric" class="number" value=${value ? format(value) : ''} placeholder="0"
-      onInput=${read} autocomplete="off" ...${rest} />
+    <input inputmode="numeric" class="number" value=${shown} placeholder="0"
+      onInput=${read} onBlur=${() => setText('')} autocomplete="off" ...${rest} />
   <//>`;
 }
 

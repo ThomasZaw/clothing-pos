@@ -10,6 +10,17 @@ export function format(amount) {
   return amount < 0 ? `-${digits}` : digits;
 }
 
+// Myanmar keyboards write ၄၅၆၀၀ for 45600.
+export const plainDigits = (text) =>
+  String(text ?? '').replace(/[၀-၉]/g, (digit) => digit.charCodeAt(0) - 0x1040).replace(/\D/g, '');
+
+// Reads kyats the way people type them: 45,600 or 45.600 or 45,600.00. Kyats have no decimals, so those are left out.
+export function typedMoney(text) {
+  const plain = String(text ?? '').replace(/[,\s]/g, '');
+  const whole = /^[\d၀-၉]{1,3}(\.[\d၀-၉]{3})+$/.test(plain) ? plain : plain.split('.')[0];
+  return Number(plainDigits(whole).slice(0, 11));
+}
+
 // Splits an amount so the parts always add up to it. The largest leftovers get the last kyats.
 export function share(amount, weights) {
   const total = sum(weights);

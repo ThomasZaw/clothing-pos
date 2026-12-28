@@ -1,5 +1,6 @@
 import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
+import { plainDigits } from '../engine/money.js';
 import { fromBackup, toBackup } from '../engine/log.js';
 import { variantId } from '../engine/state.js';
 import { COLOURS, GARMENTS, photoOf } from '../shops/garments.js';
@@ -147,7 +148,7 @@ function Staff() {
     ${form && html`<${Sheet} title=${form.name || 'New person'} onClose=${() => setForm(null)}><form class="stack" onSubmit=${save}>
       <${Text} label="Name" value=${form.name} onInput=${set('name')} required />
       <${Pick} label="Role" value=${form.role} onPick=${set('role')} options=${ROLES} />
-      <${Text} label="PIN, 4 numbers" value=${form.pin} onInput=${(v) => set('pin')(v.replace(/\D/g, '').slice(0, 4))} inputmode="numeric" />
+      <${Text} label="PIN, 4 numbers" value=${form.pin} onInput=${(v) => set('pin')(plainDigits(v).slice(0, 4))} inputmode="numeric" />
       <label class="check"><input type="checkbox" checked=${form.active} onChange=${(e) => set('active')(e.target.checked)} /> Can sign in</label>
       <div class="row end"><button class="main">Save person</button></div></form><//>`}`;
 }
