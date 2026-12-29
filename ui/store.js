@@ -1,7 +1,7 @@
 import { createContext, html, useContext, useEffect, useReducer, useRef, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { startOfDay } from '../engine/reports.js';
-import { forSale } from '../engine/state.js';
+import { forSale, openDay } from '../engine/state.js';
 import { Ks, many, Sheet, variantName } from './parts.js';
 import { PinPad } from './pin.js';
 
@@ -11,25 +11,36 @@ export const useShop = () => useContext(Shop);
 export const newCart = () => ({ id: crypto.randomUUID(), bill: crypto.randomUUID(), lines: [], customer: null, off: null, back: null, claim: null });
 
 // These rules can go on after a manager or an owner types a PIN.
-const CAN_APPROVE = [rules.sale, rules.partBack, rules.aside, rules.asideCancel, rules.customer, rules.close,
+const CAN_APPROVE = [rules.sale, rules.part, rules.partBack, rules.aside, rules.asideCancel, rules.customer, rules.close,
   rules.expense, rules.receive, rules.paySupplier];
 
 // Each window has its own open bill, so two people never pay for the same one.
 const cartKey = (name) => `${name}-bill`;
-function readCart(name) {
+// What waits here can be damaged. Then I start empty, or the shop could not open until somebody clears the browser.
+function readKept(key, isGood) {
   try {
-    const cart = JSON.parse(sessionStorage.getItem(cartKey(name)));
-    return Array.isArray(cart?.lines) ? { ...newCart(), ...cart } : newCart();
-  } catch {
-    return newCart();
+    const kept = JSON.parse(sessionStorage.getItem(key));
+    if (kept && isGood(kept)) return kept;
+  } catch (error) {
+    console.info(error.message);
   }
+  sessionStorage.removeItem(key);
+  return null;
+}
+const readCart = (name, shop) => ({ ...newCart(), ...readKept(cartKey(name), (cart) => rules.isCart(shop, cart)) });
+
+// The day that was open when a form opened. If it is closed before the form is saved, nothing goes into the next day.
+export function useDay() {
+  const { shop } = useShop();
+  const [day] = useState(openDay(shop)?.id);
+  return day;
 }
 
 // Long work, like a count, stays in this window when somebody opens another page, locks the till or loads it again.
-export function useKept(what, first) {
+export function useKept(what, first, isGood) {
   const { name } = useShop();
   const key = `${name}-${what}`;
-  const [value, setValue] = useState(() => JSON.parse(sessionStorage.getItem(key)) ?? first());
+  const [value, setValue] = useState(() => readKept(key, isGood) ?? first());
   const keep = (next) => {
     sessionStorage.setItem(key, JSON.stringify(next));
     setValue(next);
@@ -44,11 +55,14 @@ export function startOver(name) {
 }
 
 // A bill can wait here for hours. Meanwhile an item may be hidden, or its return finished in another tab.
-function stillValid(shop, cart) {
+function stillValid(shop, kept) {
+  // Once wallet money is in, the bill is what the customer agreed to, in every window.
+  const isAgreed = rules.partsOf(shop, kept.bill).length > 0;
+  const cart = isAgreed ? { ...kept, ...shop.bills[kept.bill].cart } : kept;
   if (shop.seen.has(cart.id) || shop.bills[cart.bill]?.isPaid) return newCart();
   // The till stopped before this bill left the hold list, so it is still waiting there.
   if (cart.claim && !shop.seen.has(cart.claim)) return newCart();
-  const lines = cart.lines.filter((line) => forSale(shop, line.variant));
+  const lines = isAgreed ? cart.lines : cart.lines.filter((line) => forSale(shop, line.variant));
   const customer = shop.customers[cart.customer] ? cart.customer : null;
   let back = cart.back;
   try {
@@ -69,12 +83,15 @@ export function ShopProvider({ log, name, children }) {
   const [message, setMessage] = useState(null);
   const [question, setQuestion] = useState(null);
   const asked = useRef(null);
-  const [kept, keepCart] = useState(() => readCart(name));
+  const [kept, keepCart] = useState(() => readCart(name, log.shop));
   const isSaving = useRef(false);
   const says = useRef();
   const cart = stillValid(log.shop, kept);
 
   useEffect(() => log.listen(refresh), []);
+  // Another owner may change what this person can do. A question from before that is not theirs any more.
+  const { role } = log.shop.staff[me] ?? {};
+  useEffect(() => finish(null), [role]);
   // "Today" on an open screen must not stay yesterday.
   useEffect(() => {
     let timer;
@@ -112,6 +129,10 @@ export function ShopProvider({ log, name, children }) {
   }
   // For things that no button can undo.
   const sure = (title, text, yes) => ask({ kind: 'sure', title, text, yes });
+
+  // The money came for this bill as it is, so the bill cannot change or go away.
+  const hasMoney = () =>
+    rules.partsOf(log.shop, cart.bill).length > 0 && !say('Some money is already in. Press Pay, then finish it or take it off there.', 'bad');
 
   function setCart(change) {
     keepCart((old) => {
@@ -158,13 +179,17 @@ export function ShopProvider({ log, name, children }) {
         const yes = await ask({ kind: 'oversell', list: error.list });
         return yes ? attempt(rule, { ...input, sellAnyway: error.list }, id) : null;
       }
+      if (error.code === 'sure') {
+        const yes = await sure('Take this money off?', error.message, 'It is sent');
+        return yes ? attempt(rule, { ...input, ask: false }, id) : null;
+      }
       say(error.message, 'bad');
       return null;
     }
   }
 
   const allowed = (action) => rules.can(log.shop, me, action);
-  const value = { log, shop: log.shop, name, me, setMe, page, go, cart, setCart, act, say, sure, allowed };
+  const value = { log, shop: log.shop, name, me, setMe, page, go, cart, setCart, hasMoney, act, say, sure, allowed };
   const nameOf = (id) => `${log.shop.products[log.shop.variants[id].product].name}, ${variantName(log.shop.variants[id])}`;
 
   return html`<${Shop.Provider} value=${value}>

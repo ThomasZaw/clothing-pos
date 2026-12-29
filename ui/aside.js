@@ -3,7 +3,7 @@ import * as rules from '../engine/rules.js';
 import { format } from '../engine/money.js';
 import { Field, Icon, Ks, Money, Pick, Sheet } from './parts.js';
 import { Slip, WAYS } from './receipt.js';
-import { newCart, useShop } from './store.js';
+import { newCart, useDay, useShop } from './store.js';
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const dateText = (at) => new Date(at).toLocaleDateString('en-CA');
@@ -15,13 +15,15 @@ export function SetAside({ total, onClose }) {
   const [way, setWay] = useState(shop.settings.ways[0]);
   const [until, setUntil] = useState(dateText(Date.now() + 2 * WEEK));
   const [doneId, setDoneId] = useState(null);
+  const day = useDay();
   const customer = shop.customers[cart.customer];
 
   async function save(event) {
     event.preventDefault();
-    const collectBy = new Date(`${until}T18:00`).getTime();
-    const { customer: who, lines, off } = cart;
-    if (!(await act(rules.aside, { customer: who, lines, off, payments: [{ way, amount }], collectBy, shown: total }, cart.id))) return;
+    // The whole last day counts.
+    const collectBy = new Date(`${until}T23:59:59`).getTime();
+    const { customer: who, lines, off, bill } = cart;
+    if (!(await act(rules.aside, { customer: who, lines, off, bill, payments: [{ way, amount }], collectBy, shown: total, day }, cart.id))) return;
     setDoneId(cart.id);
     setCart(newCart());
     say(`Kept for ${customer.name}.`);
@@ -44,7 +46,7 @@ export function SetAside({ total, onClose }) {
     <form class="stack" onSubmit=${save}>
       <${Money} label="Pays now" value=${amount} onInput=${setAmount} hint=${`${format(Math.max(0, total - amount))} Ks to pay later.`} />
       <${Pick} label="How" value=${way} onPick=${setWay} options=${shop.settings.ways.map((w) => [w, WAYS[w]])} />
-      <${Field} label="Collect before"><input type="date" value=${until} min=${dateText(Date.now())} onInput=${(e) => setUntil(e.target.value)} required /><//>
+      <${Field} label="Collect by, the last day"><input type="date" value=${until} min=${dateText(Date.now())} onInput=${(e) => setUntil(e.target.value)} required /><//>
       <div class="row end"><button class="main">Take <${Ks} of=${amount} /></button></div>
     </form>
   <//>`;

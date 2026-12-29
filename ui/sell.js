@@ -11,8 +11,9 @@ const variantsOf = (shop, product) =>
   Object.values(shop.variants).filter((v) => v.product === product.id && v.active);
 
 export function useAdd() {
-  const { cart, setCart, shop, say } = useShop();
+  const { cart, setCart, hasMoney, shop, say } = useShop();
   return (variant) => {
+    if (hasMoney()) return;
     const inCart = cart.lines.find((l) => l.variant === variant.id)?.qty ?? 0;
     setCart((old) => {
       const same = old.lines.find((l) => l.variant === variant.id);
@@ -212,11 +213,15 @@ function FastList({ products }) {
       const { target } = event;
       if (document.querySelector('dialog[open]') || !(target === document.body || target.closest('.goods'))) return;
       const row = (i) => body.current.children[i]?.querySelector('button');
+      // The row with the focus comes first, also when Tab went there. The mark follows it (onFocus below).
+      const focused = [...body.current.children].indexOf(target.closest('tr'));
+      const here = focused < 0 ? at : focused;
+      const inList = (i) => Math.max(0, Math.min(rows.length - 1, i));
       const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
       if (step) {
         event.preventDefault();
         // The first press only goes to the marked row, so a screen reader says every row before it can be added.
-        const next = target === row(at) ? Math.max(0, Math.min(rows.length - 1, at + step)) : at + (target.tagName === 'INPUT' ? 0 : step);
+        const next = inList(here + (target.tagName === 'INPUT' ? 0 : step));
         setAt(next);
         row(next)?.focus();
       }
@@ -226,7 +231,7 @@ function FastList({ products }) {
       }
       if (event.key === 'Insert' || (event.key === 'Enter' && event.shiftKey)) {
         event.preventDefault();
-        if (rows[at]) add(rows[at].variant);
+        if (rows[here]) add(rows[here].variant);
       }
     };
     addEventListener('keydown', keys);
@@ -241,7 +246,7 @@ function FastList({ products }) {
             const { free } = stockOf(shop, variant.id);
             return html`<tr key=${variant.id} class=${cx(i === at && 'at', !free && 'gone')} onClick=${() => { setAt(i); add(variant); }}>
               <td>${variant.code}</td>
-              <td><button>${product.name} <span>${variantName(variant)}</span></button></td>
+              <td><button onFocus=${() => setAt(i)}>${product.name} <span>${variantName(variant)}</span></button></td>
               <td>${free}</td>
               <td>${priceOf(product).toLocaleString('en')}</td>
             </tr>`;

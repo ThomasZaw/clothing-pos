@@ -28,7 +28,7 @@ The look is one word in [shops/index.js](shops/index.js). You can also change it
 
 - **Sell:** colours and sizes with pieces left, barcode scanner, discounts, hold, set aside with a deposit
 - **Pay:** cash with change, KBZPay, WavePay, card, or a mix of them. Each part is in the books at once
-- **Bring back:** return and exchange from the old receipt, at the price the customer really paid. Each shop chooses money back or exchange only, and the receipt prints that rule
+- **Bring back:** return and exchange from the old receipt, at the price the customer really paid. Each shop chooses money back or exchange only, and the receipt prints that rule. A receipt keeps the rule of the day it was sold
 - **Stock:** shop floor and storeroom, counting, damage, history of every piece, printed tags
 - **Buy:** orders that start from what is low, part deliveries, transport cost, supplier debts
 - **Money:** day close with a note count, costs, tax, what we own, what sells, what is asleep. Profit for today, a month or any two dates

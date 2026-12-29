@@ -17,6 +17,7 @@ export function emptyShop() {
     suppliers: {},
     stock: {},
     lastCost: {},
+    lastPrice: {},
     lastCount: {},
     balances: {},
     sales: new Map(),
@@ -29,6 +30,7 @@ export function emptyShop() {
     days: [],
     journal: [],
     backupAt: 0,
+    backupSize: null,
   };
 }
 
@@ -49,9 +51,9 @@ function nameNow(shop, variant) {
 const byType = {
   settings: (shop, { data }) => Object.assign(shop.settings, data),
   staff: (shop, { data }) => (shop.staff[data.id] = data),
-  customer: (shop, { data }) => (shop.customers[data.id] = data),
+  customer: (shop, { data: { approvedBy: _, ...person } }) => (shop.customers[person.id] = person),
   supplier: (shop, { data }) => (shop.suppliers[data.id] = data),
-  backup: (shop, { at }) => (shop.backupAt = at),
+  backup: (shop, { at, data }) => Object.assign(shop, { backupAt: at, backupSize: data.records ?? null }),
   hold: (shop, { id, data, at }) => (shop.held[id] = { id, at, ...data }),
   unhold: (shop, { data }) => delete shop.held[data.id],
 
@@ -80,15 +82,15 @@ const byType = {
     }
     shop.sales.set(id, sale);
     data.payments.forEach((p) => p.ref && shop.refs.add(p.ref));
-    if (data.bill) shop.bills[data.bill] = { isPaid: true, parts: [] };
+    finishBill(shop, data.bill);
     if (data.aside) shop.asides[data.aside].status = 'collected';
   },
 
   // Money that came before the bill was finished. The bill comes with it, so it can be opened again in any window.
   part(shop, { id, at, by, data }) {
-    const { cart, way, amount, ref } = data;
+    const { cart, way, amount, ref, approvedBy, sellAnyway } = data;
     const parts = shop.bills[data.bill]?.parts ?? [];
-    shop.bills[data.bill] = { at, by, cart, parts: [...parts, { part: id, way, amount, ref }] };
+    shop.bills[data.bill] = { at, by, cart, approvedBy, sellAnyway, parts: [...parts, { part: id, way, amount, ref }] };
     if (ref) shop.refs.add(ref);
   },
   partBack(shop, { data }) {
@@ -96,7 +98,10 @@ const byType = {
     shop.bills[data.bill].parts = parts.filter((p) => p.part !== data.part);
   },
 
-  aside: (shop, { id, at, data }) => (shop.asides[id] = { id, at, status: 'waiting', ...data }),
+  aside(shop, { id, at, data }) {
+    shop.asides[id] = { id, at, status: 'waiting', ...data };
+    finishBill(shop, data.bill);
+  },
   asidePay: (shop, { data }) => (shop.asides[data.aside].paid += data.amount),
   asideCancel: (shop, { data }) => (shop.asides[data.aside].status = 'cancelled'),
 
@@ -110,6 +115,7 @@ const byType = {
       const line = order.lines[index];
       line.got += qty;
       shop.lastCost[line.variant] = Math.round(value / qty);
+      shop.lastPrice[line.variant] = line.cost;
     }
     if (data.lines.length) order.receivedAt = at;
     order.owed += data.goods;
@@ -136,6 +142,9 @@ const byType = {
   transfer: () => {},
   checkPocket: () => {},
 };
+
+// A bill is finished once, with or without wallet money in it. So a second window can never sell it again.
+const finishBill = (shop, bill) => bill && (shop.bills[bill] = { isPaid: true, parts: [] });
 
 const spend = (shop, customer, amount) => (shop.spent[customer] = (shop.spent[customer] ?? 0) + amount);
 

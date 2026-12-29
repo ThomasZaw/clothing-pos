@@ -2,9 +2,9 @@ import './fakedb.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { savedIn } from './fakedb.js';
-import { fromBackup, openShop, toBackup } from '../engine/log.js';
+import { fromBackup, openShop, readBackup, toBackup } from '../engine/log.js';
 import { isMoneyText } from '../engine/money.js';
-import { counts, daysBack, periodOf, profit, sellThrough, startOfDay, tradingDay } from '../engine/reports.js';
+import { counts, daysBack, periodOf, profit, sellThrough, sinceBackup, startOfDay, tradingDay } from '../engine/reports.js';
 import * as rules from '../engine/rules.js';
 import { apply, balance, openDay, rebuild, stockList, stockOf, variantId } from '../engine/state.js';
 import { SHOPS } from '../shops/index.js';
@@ -294,7 +294,11 @@ test('1: a backup is worked out again, line by line, and must say the same', () 
   damaged(records, (first) => (first('move').data.lines[0].qty += 1), 'moved pieces');
   // Two entries that still add up to zero, but tell another story.
   damaged(records, (first) => first('expense').entries.forEach((e) => (e.amount *= 2)), 'cost paid twice');
-  damaged(records, (first) => (first('expense').entries.find((e) => e.amount > 0).account = 'rent'), 'another kind of cost');
+  damaged(records, (first) => {
+    // Never the kind it already was, or on some dates nothing would be changed.
+    const cost = first('expense').entries.find((e) => e.amount > 0);
+    cost.account = cost.account === 'rent' ? 'wages' : 'rent';
+  }, 'another kind of cost');
 });
 
 test('2: a PIN in a backup is text, four numbers, and nobody shares it', () => {
@@ -606,4 +610,240 @@ test('with many customers the spending is still right', () => {
     }, 0);
     assert.equal(rules.spentBy(shop, id), slow);
   }
+});
+
+// ---------- The last round. The numbers in the names are the ones from the review. ----------
+
+const refusal = (work) => {
+  try {
+    work();
+  } catch (error) {
+    return error;
+  }
+};
+const su = { id: 'c2', name: 'Su', phone: '09770001002' };
+
+test('last 1: a part payment stays with its customer and its clothes', () => {
+  const { shop, run } = smallShop();
+  run(rules.customer, su);
+  const may = { ...bill(), customer: 'c1' };
+  run(rules.part, { cart: may, ...kbz(10000), shown: 38000 }, 'cashier');
+  const others = [{ customer: 'c2' }, { lines: [line(SCARF)] }, { lines: [line(SHIRT, 2)] }, { off: { kind: 'percent', value: 5 } }];
+  for (const change of others) {
+    const cart = { ...may, ...change };
+    refuses(() => rules.sale(shop, 'cashier', { ...cart, payments: cash(100000) }), /money for this bill/i);
+    refuses(() => rules.part(shop, 'cashier', { cart, ...kbz(100) }), /money for this bill/i);
+    refuses(() => rules.hold(shop, 'cashier', { cart }), /money for this bill/i);
+  }
+  run(rules.sale, { ...may, payments: cash(28000), shown: 38000 }, 'cashier');
+  assert.equal(balance(shop, 'deposits'), 0);
+});
+
+test('last 2: one bill in two windows is one sale, also after its money was given back', () => {
+  const { shop, run } = smallShop();
+  const part = run(rules.part, { cart: bill(), ...kbz(10000), shown: 38000 }, 'cashier');
+  run(rules.partBack, { bill: 'b1', part });
+  run(rules.sale, { ...bill(), payments: cash(38000), shown: 38000 }, 'cashier');
+  refuses(() => rules.sale(shop, 'cashier', { ...bill(), id: 'y', payments: cash(38000), shown: 38000 }), /already paid/);
+  refuses(() => rules.hold(shop, 'cashier', { cart: bill() }), /already paid/);
+  assert.equal(shop.sales.size, 1);
+  // Setting the bill aside finishes it too.
+  const again = { ...bill(), bill: 'b2', customer: 'c1' };
+  run(rules.aside, { ...again, payments: [{ way: 'cash', amount: 1000 }] });
+  refuses(() => rules.sale(shop, 'cashier', { ...again, payments: cash(38000) }), /already/);
+});
+
+test('last 3: the change is only given for the money that was on the screen', () => {
+  const { shop, run } = smallShop();
+  const pay = { ...bill(), payments: cash(38000), shown: 38000, seen: [] };
+  const part = run(rules.part, { cart: bill(), ...kbz(10000), shown: 38000 }, 'cashier');
+  refuses(() => rules.sale(shop, 'cashier', pay), /another window/);
+  assert.equal(rules.sale(shop, 'cashier', { ...pay, seen: [part], payments: cash(28000) }).data.change, 0);
+});
+
+test('last 4: a backup with a damaged part is refused, whatever the part is', () => {
+  const records = sampleRecords(info);
+  const add = (type, data) => (first, list) => list.push({ id: 'extra', at: Date.now(), by: 'thida', type, data });
+  damaged(records, (first, list) => list.splice(0, list.length, ...list.filter((r) => ['settings', 'staff'].includes(r.type))), 'only the owner is left');
+  damaged(records, (first) => (first('product').data.variants[0].code = 123456), 'a barcode that is a number');
+  damaged(records, (first) => (first('sale').at = Number.MAX_SAFE_INTEGER), 'a day that does not exist');
+  damaged(records, (first) => (first('aside').data.collectBy = 'bad'), 'a collection day that does not exist');
+  damaged(records, (first) => (first('sale', (r) => r.data.back).moves.find((m) => m.why).why = 'new'), 'another reason');
+  damaged(records, (first) => (first('product').data.name = 5), 'a name that is a number');
+  damaged(records, (first) => (first('customer').data.name = { a: 1 }), 'a name that is a list');
+  damaged(records, (first) => (first('sale').data.note = {}), 'a note that is a list');
+  for (const lines of [[null], [{ variant: 'ghost', qty: 1 }], [{ variant: 'shirt/sand/M', qty: 0 }], [{ variant: 'shirt/sand/M', qty: 1, off: 5 }]]) {
+    damaged(records, add('hold', { cart: { lines } }), JSON.stringify(lines));
+  }
+  damaged(records, add('hold', { cart: { lines: [], customer: 'ghost' } }), 'held for nobody');
+  damaged(records, add('hold', { cart: { lines: [], back: { sale: 'ghost', lines: [] } } }), 'held with a lost receipt');
+});
+
+test('last 4: a backup knows how many records it had', () => {
+  const records = sampleRecords(info);
+  const file = JSON.parse(toBackup(records));
+  const open = (changes) => fromBackup(JSON.stringify({ ...file, ...changes }));
+  assert.equal(open({}).length, records.length);
+  assert.throws(() => open({ records: records.slice(0, -5) }), /damaged/, 'the end is missing');
+  assert.throws(() => open({ records: records.map((r, i) => (i === 9 ? { ...r, at: r.at + 1 } : r)) }), /damaged/, 'one time is different');
+  // A file from before this round has no count. It still opens, and the screen says that nobody can check it.
+  assert.equal(readBackup(JSON.stringify({ app: 'zx-pos', version: 1, records })).isWhole, null);
+  assert.equal(readBackup(JSON.stringify(file)).isWhole, true);
+});
+
+test('last 5: a damaged open bill is seen before anybody uses it', () => {
+  const { shop } = smallShop();
+  assert.ok(rules.isCart(shop, bill()));
+  for (const bad of [null, 5, {}, { lines: [null] }, { lines: [line('ghost')] }, { ...bill(), off: 7 }, { ...bill(), back: { sale: 'ghost', lines: [] } }]) {
+    assert.equal(rules.isCart(shop, bad), false, JSON.stringify(bad));
+  }
+});
+
+test('last 7: last month stays the same when this month sells or buys', () => {
+  const { shop } = smallShop();
+  const [december, january] = [new Date(2026, 11, 15).getTime(), new Date(2027, 0, 1, 10).getTime()];
+  shop.stock[SHIRT].moves.forEach((m) => (m.at = new Date(2026, 10, 20).getTime()));
+  let n = 0;
+  const save = (rule, input, at) => apply(shop, { id: `m${(n += 1)}`, at, by: 'boss', ...rule(shop, 'boss', input) });
+  save(rules.sale, { lines: [line(SHIRT, 2)], payments: cash(76000) }, december);
+  const lastMonth = periodOf('lastMonth', january);
+  assert.equal(sellThrough(shop, lastMonth, 'shirt', 2), 29);
+  save(rules.sale, { lines: [line(SHIRT, 2)], payments: cash(76000) }, january);
+  assert.equal(sellThrough(shop, lastMonth, 'shirt', 2), 29);
+  save(rules.order, { supplier: 's1', lines: [{ variant: SHIRT, qty: 10, cost: 1 }] }, january);
+  save(rules.receive, { order: `m${n}`, lines: [{ index: 0, qty: 10 }], place: 'store' }, january);
+  assert.equal(sellThrough(shop, lastMonth, 'shirt', 2), 29);
+});
+
+test('last 9: money only leaves from the balance that was on the screen', () => {
+  const { shop, run } = smallShop({ tax: 5 });
+  const { id: order } = delivered({ shop, run });
+  run(rules.sale, { lines: [line(SHIRT)], payments: cash(38000) });
+  const had = balance(shop, 'bank');
+  run(rules.expense, { kind: 'rent', amount: 25000, from: 'bank', had });
+  refuses(() => rules.transfer(shop, 'boss', { from: 'bank', to: 'cash', amount: 100, had }), /while you/);
+  refuses(() => rules.expense(shop, 'boss', { kind: 'rent', amount: 100, from: 'bank', had }), /while you/);
+  refuses(() => rules.payTax(shop, 'boss', { amount: 100, from: 'bank', had }), /while you/);
+  refuses(() => rules.paySupplier(shop, 'boss', { order, amount: 100, from: 'bank', had }), /while you/);
+});
+
+test('last 10: a manager agrees before the first wallet money is taken', () => {
+  const { shop, run } = smallShop();
+  const cheap = { ...bill([line(SHIRT, 1, { kind: 'percent', value: 20 })]) };
+  const first = { cart: cheap, ...kbz(20000), shown: 30400 };
+  refuses(() => rules.part(shop, 'cashier', first), /manager/);
+  assert.equal(refusal(() => rules.part(shop, 'manager', { cart: { ...bill([line(SHIRT, 9)]) }, ...kbz(100) })).code, 'oversell');
+  run(rules.part, { ...first, approvedBy: 'manager' }, 'cashier');
+  // The same bill does not need the PIN again.
+  run(rules.sale, { ...cheap, payments: cash(10400), shown: 30400 }, 'cashier', 'done');
+  assert.equal(shop.sales.get('done').approvedBy, 'manager');
+});
+
+test('last 10: a yes to a discount is not a yes to missing pieces', () => {
+  const { shop, run } = smallShop();
+  const cheap = { ...bill([line(SHIRT, 7, { kind: 'percent', value: 20 })]) };
+  run(rules.part, { cart: cheap, ...kbz(20000), approvedBy: 'manager' }, 'cashier');
+  run(rules.sale, { lines: [line(SHIRT)], payments: cash(38000) });
+  const finish = { ...cheap, payments: cash(500000) };
+  const { code, list } = refusal(() => rules.sale(shop, 'cashier', finish));
+  assert.equal(code, 'oversell');
+  refuses(() => rules.sale(shop, 'cashier', { ...finish, sellAnyway: list }), /manager/);
+});
+
+test('last 10: a yes is over when its money was given back', () => {
+  const { shop, run } = smallShop();
+  const off = (value) => bill([line(SHIRT, 1, { kind: 'percent', value })]);
+  const part = run(rules.part, { cart: off(20), ...kbz(5000), approvedBy: 'manager' }, 'cashier');
+  run(rules.partBack, { bill: 'b1', part });
+  refuses(() => rules.sale(shop, 'cashier', { ...off(90), payments: cash(38000) }), /manager/);
+});
+
+test('last 11: the owner agrees before anybody hands wallet money back', () => {
+  const { shop, run } = smallShop();
+  const part = run(rules.part, { cart: bill(), ...kbz(10000) }, 'cashier');
+  const back = { bill: 'b1', part, ask: true };
+  assert.equal(refusal(() => rules.partBack(shop, 'cashier', back)).code, 'approval');
+  assert.equal(refusal(() => rules.partBack(shop, 'cashier', { ...back, approvedBy: 'boss' })).code, 'sure');
+  assert.ok(rules.partBack(shop, 'cashier', { ...back, approvedBy: 'boss', ask: false }));
+});
+
+test('last 12: a form that is older than the record cannot bring old values back', () => {
+  const { shop, run } = smallShop();
+  const old = shop.products.shirt;
+  run(rules.product, item(shop, { price: 40000 }));
+  refuses(() => rules.product(shop, 'boss', { ...item(shop, { price: 38000 }), was: old }), /another window/);
+  assert.equal(rules.product(shop, 'boss', { ...item(shop), was: shop.products.shirt }).data.was, undefined);
+  const su3 = shop.staff.cashier;
+  run(rules.staff, { ...su3, active: false });
+  refuses(() => rules.staff(shop, 'boss', { ...su3, name: 'Su', was: su3 }), /another window/);
+  const may = shop.customers.c1;
+  run(rules.customer, { ...may, name: 'May Thu' });
+  refuses(() => rules.customer(shop, 'boss', { ...may, was: may }), /another window/);
+});
+
+test('last 14: a form from before the day was closed cannot save into the next day', async () => {
+  const log = await window('next-day');
+  await log.begin(sampleRecords(info));
+  const { id: day } = openDay(log.shop);
+  const form = { kind: 'packing', amount: 100, from: 'cash', day };
+  await log.run(rules.expense, 'thida', form);
+  await log.run(rules.close, 'thida', { day, counted: balance(log.shop, 'cash') });
+  await log.run(rules.open, 'thida');
+  await assert.rejects(log.run(rules.expense, 'thida', form), /day was closed/);
+});
+
+test('last 15 and 16: a half written item is not thrown away, and the drawer is always a drawer', () => {
+  const form = {
+    name: 'Kyi Lin', phone: '', address: '', owner: 'Kyi', pin: '4821', look: 'paper', tax: 0, cashStep: 50, ways: ['kbz'],
+    refunds: 'money', exchangeDays: 7, money: { cash: 100000, wave: 5 }, items: [],
+  };
+  const shirt = { name: '', group: '', garment: 'shirt', colours: ['sand'], sizes: 'M', price: 30000, cost: 10000, pieces: { 'sand M': 5 } };
+  refuses(() => newShop({ ...form, items: [shirt] }), /name/);
+  refuses(() => newShop({ ...form, items: [{ ...shirt, colours: [], price: 0, cost: null, pieces: {}, group: 'Tops' }] }), /name/);
+  const shop = rebuild(newShop({ ...form, items: [{ ...shirt, colours: [], price: 0, cost: null, pieces: {} }] }));
+  assert.deepEqual([balance(shop, 'cash'), balance(shop, 'wave')], [100000, 0]);
+});
+
+test('last 18: the person who agreed is in the record', () => {
+  const { shop, run } = smallShop();
+  const aside = run(rules.aside, { customer: 'c1', lines: [line(SHIRT)], payments: [{ way: 'kbz', amount: 5000 }] });
+  assert.equal(rules.asideCancel(shop, 'cashier', { aside, way: 'kbz', approvedBy: 'boss' }).data.approvedBy, 'boss');
+  const record = rules.customer(shop, 'cashier', { ...shop.customers.c1, name: 'May Thu', approvedBy: 'manager' });
+  assert.equal(record.data.approvedBy, 'manager');
+  run(rules.customer, { ...shop.customers.c1, name: 'May Thu', approvedBy: 'manager' }, 'cashier');
+  assert.equal(shop.customers.c1.approvedBy, undefined);
+});
+
+test('last 19: an old receipt keeps the return rule it was sold with', () => {
+  const { shop, run } = smallShop({ refunds: 'money' });
+  const sale = run(rules.sale, { lines: [line(SHIRT)], payments: cash(38000) });
+  run(rules.settings, { refunds: 'exchange', exchangeDays: 1 });
+  const later = run(rules.sale, { lines: [line(SHIRT)], payments: cash(38000) });
+  const all = (id) => ({ lines: [], back: { sale: id, lines: [{ index: 0, qty: 1 }] } });
+  assert.ok(rules.sale(shop, 'boss', all(sale)));
+  refuses(() => rules.sale(shop, 'boss', all(later)), /money back/);
+  assert.equal(rules.returnWords(rules.termsOf(shop, shop.sales.get(sale))), 'Money back or exchange within 7 days.');
+});
+
+test('last 22: the next order starts from the price of the supplier, without transport', () => {
+  const { shop, run } = smallShop();
+  const order = run(rules.order, { supplier: 's1', lines: [{ variant: 'scarf/pink/One size', qty: 10, cost: 20000 }] });
+  run(rules.receive, { order, lines: [{ index: 0, qty: 10 }], place: 'store', freight: 20000 });
+  assert.equal(rules.supplierPrice(shop, SCARF), 20000);
+  assert.equal(rules.supplierPrice(shop, SHIRT), 21000);
+});
+
+test('last 25: a set-aside cannot end before it starts', () => {
+  const { shop } = smallShop();
+  const keep = (collectBy) => rules.aside(shop, 'boss', { customer: 'c1', lines: [line(SHIRT)], payments: [{ way: 'cash', amount: 1000 }], collectBy });
+  for (const day of [Date.now() - 1000, NaN, 'bad']) refuses(() => keep(day), /day/);
+  assert.ok(keep(Date.now() + 1000));
+});
+
+test('last 35: the shop knows how many records the last backup file had', () => {
+  const { shop, run } = smallShop();
+  run(rules.backup, { records: shop.seen.size });
+  assert.equal(sinceBackup(shop), 0);
+  run(rules.hold, { cart: { lines: [] } });
+  assert.equal(sinceBackup(shop), 1);
 });

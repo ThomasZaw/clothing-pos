@@ -1,6 +1,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { format, likelyCash, roundDown, settle, sum } from '../engine/money.js';
+import { openDay } from '../engine/state.js';
 import { cx, Icon, Ks, Money, NOTES, Pick, Text } from './parts.js';
 import { Receipt, WAYS } from './receipt.js';
 import { newCart, useShop } from './store.js';
@@ -11,7 +12,9 @@ export function Pay({ onClose }) {
   const box = useRef();
   // I keep the bill as it was when Pay opened, because the cart is emptied as soon as it is saved.
   const [bill] = useState(cart);
-  const [due, setDue] = useState(() => rules.dueOf(shop, bill));
+  // What the person sees while paying. If it changed when they press the button, they look again first.
+  const look = () => ({ due: rules.dueOf(shop, bill), day: openDay(shop)?.id });
+  const [seen, setSeen] = useState(look);
 
   useLayoutEffect(() => {
     const dialog = box.current;
@@ -20,8 +23,9 @@ export function Pay({ onClose }) {
   }, []);
   // Another window may have changed a price. Then the new amount shows here before anybody pays it.
   const lookAgain = () => {
+    if (shop.bills[bill.bill]?.isPaid) return onClose();
     try {
-      setDue(rules.dueOf(shop, bill));
+      setSeen(look());
     } catch {
       onClose();
     }
@@ -34,16 +38,17 @@ export function Pay({ onClose }) {
   return html`<dialog class="pay-screen" ref=${box} onCancel=${cancel} aria-label="Pay">
     ${saleId
       ? html`<${Done} sale=${shop.sales.get(saleId)} onNext=${onClose} />`
-      : html`<${Take} bill=${bill} due=${due} onBack=${onClose} onDone=${setSaleId} onRefused=${lookAgain} />`}
+      : html`<${Take} bill=${bill} ...${seen} onBack=${onClose} onDone=${setSaleId} onRefused=${lookAgain} />`}
   </dialog>`;
 }
 
-function Take({ bill, due, onBack, onDone, onRefused }) {
-  const { shop, act, setCart, sure, say } = useShop();
+function Take({ bill, due, day, onBack, onDone, onRefused }) {
+  const { shop, act, setCart, say } = useShop();
   const { ways, cashStep } = shop.settings;
   const [way, setWay] = useState(ways[0]);
   // Wallet money that is already in the books for this bill. A reload does not ask the customer for it again.
   const parts = rules.partsOf(shop, bill.bill);
+  const seen = parts.map((p) => p.part);
   const [given, setGiven] = useState(0);
   // null: nobody typed yet, so it is the whole rest. A typed 0 is a 0.
   const [amount, setAmount] = useState(null);
@@ -65,7 +70,7 @@ function Take({ bill, due, onBack, onDone, onRefused }) {
   async function finish(payments) {
     if (busy) return;
     setBusy(true);
-    const id = await act(rules.sale, { ...bill, payments, shown: due }, bill.id);
+    const id = await act(rules.sale, { ...bill, payments, shown: due, seen, day }, bill.id);
     setBusy(false);
     if (!id) return onRefused();
     setCart(newCart());
@@ -78,7 +83,7 @@ function Take({ bill, due, onBack, onDone, onRefused }) {
     if (result.ok) return finish(left ? [now] : []);
     if (busy) return;
     setBusy(true);
-    const isIn = await act(rules.part, { cart: bill, ...now, shown: left });
+    const isIn = await act(rules.part, { cart: bill, ...now, shown: left, seen, day });
     setBusy(false);
     if (!isIn) return onRefused();
     say(`${WAYS[way]} ${format(now.amount)} Ks is in the books. Now the rest.`);
@@ -86,10 +91,8 @@ function Take({ bill, due, onBack, onDone, onRefused }) {
     setRef('');
     setWay(ways.find((w) => w !== way) ?? way);
   }
-  async function takeOff(part) {
-    const text = `Give the ${format(part.amount)} Ks back in ${WAYS[part.way]} first. Then it leaves the books and this bill. Money out of a wallet needs the owner.`;
-    if (await sure('Take this money off?', text, 'I gave it back')) await act(rules.partBack, { bill: bill.bill, part: part.part });
-  }
+  // The owner agrees first. Then the till says to send the money, and only after that it leaves the books.
+  const takeOff = ({ part }) => act(rules.partBack, { bill: bill.bill, part, day, ask: true });
   const type = (digits) => setGiven((old) => Math.min(99999999, Number(`${old}${digits}`)));
 
   // Before the next key, not after the next paint. A fast hand types faster than the screen draws.

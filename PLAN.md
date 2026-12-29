@@ -27,7 +27,7 @@ The screen, the stock and the reports are all worked out by reading the list fro
 tap Pay -> check the rules -> read the record once -> save it -> stock, money and reports change together
 ```
 
-A mistake is fixed with a new record, so the history always tells the truth. Not every mistake has its own button yet, see the end. Every record has an id, so a double tap counts once.
+A mistake is fixed with a new record, so the history always tells the truth. Not every mistake has its own button yet, see the end. Every record has an id, so a double tap counts once. Every bill has its own number too, so two windows cannot finish the same bill twice.
 Before a record is saved, it is tried on a small copy of the shop. A record that could not be read again would lock the shop, so it is refused.
 
 ## Money rules
@@ -42,7 +42,7 @@ Before a record is saved, it is tried on a small copy of the shop. A record that
 - A supplier cannot give back more than the pieces cost us.
 - An empty cost is not zero. Free pieces need a typed 0.
 - A refund is what the customer really paid. Cash refunds round down too, so a visit can leave up to 49 Ks with the shop, or 99 Ks if it rounds to 100.
-- A wallet payment for part of a bill is in the books at once, as money we owe that customer. The sale uses it up, or it is given back.
+- A wallet payment for part of a bill is in the books at once, as money we owe that customer. The sale uses it up, or it is given back. Until then the bill cannot change: not the customer, the clothes or the discount.
 - Tax in the prices is owed from the first sale. Paying it makes the debt smaller and is not a cost.
 - Stock that is counted for the first time is the owner's, not a profit.
 
@@ -64,18 +64,20 @@ The customer brings back one shirt: they get 34,200, half of 68,400. If a shirt 
 |---|---|
 | Power cut while paying | The record is saved whole or not at all. "Paid" shows only after it is saved |
 | A sale happens while we count | The count remembers what the system said at that moment, so the sale is not called a loss |
-| Two tabs open | Only one can write at a time. It reads the other tab's records first. If a price, a debt, a deposit, a wallet or the drawer changed since the form was opened, nothing is saved and the new amount shows |
+| Two tabs open | Only one can write at a time. It reads the other tab's records first. If a price, a debt, a deposit, a part payment, a balance on the screen or the open day changed since then, nothing is saved and the person looks again. The same for an item, a customer or a person that was changed in the other tab |
 | Two tabs make the shop, or one opens a backup | The first shop stays. A tab that still shows the old shop cannot write into the new one |
 | The till stops after a part payment | The money is in the books. The bill is under *on hold* in every window, and asks only for the rest |
 | Somebody leaves the till with a question open | Locking answers it with no. Nothing from before the lock can be saved |
 | The day stays open after midnight | Money says so, and shows what this day sold since it opened |
 | The till stops while a held bill opens | It is on the bill or still on hold, never lost |
-| Plus was tapped by mistake in a count | Going back from 1 means not counted. Zero has to be chosen |
+| Plus was tapped by mistake in a count | Going back from 1 means not counted. One more minus is a real zero |
 | An item gets a new name or is hidden | Old receipts keep the old name. Hidden sizes stay in Stock and Count until they are gone |
 | The system says 0 but the shirt is in your hand | The till asks first. With a manager's PIN it writes the piece in as "found", then sells it, so stock never goes below zero |
 | Wrong count | A second count makes a new record. The old one stays |
-| Browser data deleted | Only a backup file brings it back. Setup shows when the last one was asked for. It cannot know if the file was kept, so it says to look |
-| Backup file is broken or changed | Every record is made again by the same rules, and must give the same pieces, costs, receipt and money. If one is different, nothing is replaced |
+| Browser data deleted | Only a backup file brings it back. Setup shows when the last one was asked for and how many records came after it. It cannot know if the file was kept, so it says to look |
+| Backup file is broken or changed | Every record is made again by the same rules, and must give the same pieces, costs, receipt and money. If one is different, nothing is replaced. A new file also knows how many records it had, so a cut file is refused. An older file does not, so the till shows its last receipt, stock and money and the owner decides. This finds accidents, not cheating |
+| The open bill or count in the browser is damaged | It is thrown away and the shop opens. Saved records are never touched |
+| A shop changes its return rule | Each new sale keeps the rule it was sold with. A sale from before this version follows the rule of today |
 | A backup is older than a setting | It opens, and the new setting gets the value that fits what the shop did before |
 
 ## What it does not do
@@ -84,6 +86,8 @@ The customer brings back one shirt: they get 34,200, half of 68,400. If a shirt 
 - PINs stop mistakes, not thieves. Anyone who can open this computer's files can read the data.
 - It does not talk to KBZPay or WavePay. Staff check the shop's own wallet first.
 - It is not tax or accounting advice.
+- Days and months follow the clock and time zone of this computer. If somebody changes the time zone, a sale close to midnight can move to another day in the reports. Keep it on Yangon time.
+- The day list on Receipts shows what the receipts are worth, not the money of that day. A deposit may have come earlier. The money book of today is on the Money page.
 
 Not built yet, and a real shop may miss it:
 
@@ -105,3 +109,4 @@ Not built yet, and a real shop may miss it:
 - [x] A second review (by Codex) found 39 problems in the rules and screens. All of them were fixed or answered here, and the money ones now have a test
 - [x] A third review, from the faults of a sister till: each one was tried here, fixed where it was true, and has a test in `tests/review.test.js`
 - [x] A fourth review, again by Codex: 35 faults and the wording. Backups are worked out again now, part payments are in the books, and a real shop can start empty
+- [x] A fifth review, again by Codex: 35 faults. 34 are fixed, and the time zone is written down above. The tests pass on any date

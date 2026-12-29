@@ -5,7 +5,7 @@ import { lowStock } from '../engine/reports.js';
 import { stockOf } from '../engine/state.js';
 import { dayName, Empty, Ks, many, Money, Photo, Pick, Select, Sheet, Stepper, Text, variantName } from './parts.js';
 import { WAYS } from './receipt.js';
-import { useShop } from './store.js';
+import { useDay, useShop } from './store.js';
 
 const status = (order) => {
   if (order.open) return order.receivedAt ? 'Part arrived' : 'On the way';
@@ -51,7 +51,7 @@ function NewSupplier({ hint, onClose, onSaved = onClose }) {
 }
 
 // Empty when we never bought it. Someone has to type the cost, because zero would mean it was free.
-const costNow = (shop, id) => (rules.knowsCost(shop, id) ? rules.averageCost(shop, id) : null);
+const costNow = (shop, id) => (rules.knowsCost(shop, id) ? rules.supplierPrice(shop, id) : null);
 
 function NewOrder({ onClose }) {
   const { shop, act, say } = useShop();
@@ -124,27 +124,30 @@ function Receive({ order }) {
   const [got, setGot] = useState(order.lines.map(() => 0));
   const [place, setPlace] = useState('store');
   const [freight, setFreight] = useState(0);
+  const day = useDay();
   const finish = async () => {
     const text = `${many(sum(order.lines, (l) => l.qty - l.got), 'piece')} from ${shop.suppliers[order.supplier].name} will not be expected any more. This cannot be undone.`;
     if (!(await sure('Finish this order?', text, 'Finish it'))) return;
-    if (await act(rules.receive, { order: order.id, lines: [], place, last: true, shown }, id)) say('Order finished.');
+    if (await act(rules.receive, { order: order.id, lines: [], place, last: true, shown, day }, id)) say('Order finished.');
   };
-  async function save() {
+  async function save(event) {
+    event.preventDefault();
     const lines = got.map((qty, index) => ({ index, qty }));
     if (!sum(got)) return say('Enter what arrived.', 'bad');
     const goods = sum(lines, (l) => l.qty * order.lines[l.index].cost);
     const text = `${many(sum(got), 'piece')} for ${format(goods)} Ks go into the ${place === 'store' ? 'storeroom' : 'shop'}. ${freight ? `${format(freight)} Ks for transport leaves the drawer. ` : ''}We will owe ${shop.suppliers[order.supplier].name} ${format(order.owed + goods)} Ks for this order. This cannot be undone.`;
     if (!(await sure('Did all of this arrive?', text, 'Add to stock'))) return;
-    if (!(await act(rules.receive, { order: order.id, lines, place, freight, shown }, id))) return;
+    if (!(await act(rules.receive, { order: order.id, lines, place, freight, shown, day }, id))) return;
     say(`${many(sum(got), 'piece')} added to the ${place === 'store' ? 'storeroom' : 'shop'}.`);
   }
-  return html`
+  // A form, so the browser stops at a transport amount that is typed wrong.
+  return html`<form class="stack" onSubmit=${save}>
     <div class="row"><h3>What arrived?</h3>
-      <button class="plain" onClick=${() => setGot(order.lines.map((l) => l.qty - l.got))}>Everything arrived</button></div>
+      <button type="button" class="plain" onClick=${() => setGot(order.lines.map((l) => l.qty - l.got))}>Everything arrived</button></div>
     <ul class="list">${order.lines.map((line, i) => line.got < line.qty && html`<li class="list-row flat">
       <${Photo} of=${shop.variants[line.variant].photo} />
       <span>${shop.products[shop.variants[line.variant].product].name}<small>${variantName(shop.variants[line.variant])}, ${line.qty - line.got} expected</small></span>
-      <${Stepper} value=${got[i]} max=${line.qty - line.got} label="Arrived" onChange=${(n) => setGot(got.map((old, j) => (i === j ? n : old)))} />
+      <${Stepper} value=${got[i]} max=${line.qty - line.got} label=${`arrived, ${shop.products[shop.variants[line.variant].product].name}, ${variantName(shop.variants[line.variant])}`} onChange=${(n) => setGot(got.map((old, j) => (i === j ? n : old)))} />
     </li>`)}</ul>
     <div class="two">
       <${Money} label="Transport, paid in cash" value=${freight} onInput=${setFreight} hint="It is added to what the clothes cost us." />
@@ -152,9 +155,9 @@ function Receive({ order }) {
         options=${[['store', 'Storeroom'], ['shop', 'Shop floor']]} /></div>
     </div>
     <div class="row end">
-      <button class="plain" onClick=${finish}>Nothing more is coming</button>
-      <button class="main" onClick=${save}>Add to stock</button>
-    </div>`;
+      <button type="button" class="plain" onClick=${finish}>Nothing more is coming</button>
+      <button class="main">Add to stock</button>
+    </div></form>`;
 }
 
 function PayOrder({ order, start }) {
@@ -164,11 +167,12 @@ function PayOrder({ order, start }) {
   const [shown] = useState(order.owed);
   const [from, setFrom] = useState(allowed('money') ? 'bank' : 'cash');
   const [id] = useState(crypto.randomUUID());
+  const day = useDay();
   const pay = async (event) => {
     event.preventDefault();
     const text = `${format(amount)} Ks to ${shop.suppliers[order.supplier].name} from ${WAYS[from]}. This cannot be undone.`;
     if (!(await sure('Save this payment?', text, 'Save payment'))) return;
-    if (await act(rules.paySupplier, { order: order.id, amount, from, shown }, id)) say('Payment saved.');
+    if (await act(rules.paySupplier, { order: order.id, amount, from, shown, day }, id)) say('Payment saved.');
   };
   return html`<form class="stack pay-order" onSubmit=${pay}>
     <h3>We owe <${Ks} of=${order.owed} /></h3>
@@ -191,6 +195,7 @@ function SendBack({ order }) {
   // The debt that is on the screen now. A payment in another window can turn a smaller debt into money back.
   const { owed } = order;
   const [id] = useState(crypto.randomUUID());
+  const day = useDay();
   const line = order.lines[index];
   const worth = credit ?? line.cost * qty;
   const have = stockOf(shop, line.variant);
@@ -201,7 +206,7 @@ function SendBack({ order }) {
     if (refund && !refundTo) return say('Choose where the money comes back.', 'bad');
     const text = `${many(qty, 'piece')} of ${nameOf(line.variant)} to ${shop.suppliers[order.supplier].name}, for ${format(worth)} Ks. ${refund ? `${format(refund)} Ks comes back into ${WAYS[refundTo]}.` : `We will owe ${format(owed - worth)} Ks.`} This cannot be undone.`;
     if (!(await sure('Send back?', text, 'Send back'))) return;
-    if (!(await act(rules.sendBack, { order: order.id, index, place, qty, credit: worth, refundTo: refund ? refundTo : 'cash', shown: owed }, id))) return;
+    if (!(await act(rules.sendBack, { order: order.id, index, place, qty, credit: worth, refundTo: refund ? refundTo : 'cash', shown: owed, day }, id))) return;
     say('Sent back. The debt and the stock are corrected.');
   };
   if (!open) return html`<div class="row"><button class="plain" onClick=${() => setOpen(true)}>Send pieces back to the supplier</button></div>`;
@@ -210,7 +215,7 @@ function SendBack({ order }) {
     <${Select} label="Which piece" value=${String(index)} onChange=${(i) => { setIndex(Number(i)); setQty(1); setCredit(null); }} options=${lines.map((l) => [String(l.index), nameOf(l.variant)])} />
     <${Pick} small label="From" value=${place} onPick=${setPlace}
       options=${[['bad', `Damaged, ${have.bad}`], ['store', `Storeroom, ${have.store}`], ['shop', `Shop floor, ${have.shop}`]]} />
-    <div class="two"><div class="field"><span>Pieces</span><${Stepper} value=${qty} min=${1} max=${line.got - line.sent} onChange=${(n) => { setQty(n); setCredit(null); }} label="Pieces" /></div>
+    <div class="two"><div class="field"><span>Pieces</span><${Stepper} value=${qty} min=${1} max=${line.got - line.sent} onChange=${(n) => { setQty(n); setCredit(null); }} label=${nameOf(line.variant)} /></div>
       <${Money} label="They give us back" value=${worth} onInput=${setCredit} hint=${`Not more than the ${format(line.cost * qty)} Ks they cost.`} /></div>
     ${refund > 0 && html`<${Select} label=${`We already paid. ${format(refund)} Ks comes back into`} value=${refundTo} onChange=${setRefundTo}
       options=${[['', 'Choose'], ...rules.spendingPockets(shop).map((w) => [w, WAYS[w]])]} />`}

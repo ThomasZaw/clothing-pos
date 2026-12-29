@@ -1,11 +1,11 @@
 import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { ACCOUNTS, EXPENSES, POCKETS } from '../engine/ledger.js';
-import { format, sum } from '../engine/money.js';
+import { format, isMoney, sum } from '../engine/money.js';
 import { bestSellers, byDay, counts, owned, periodOf, PERIODS, profit, sellThrough, sleeping, startOfDay, tradingDay } from '../engine/reports.js';
 import { balance, openDay } from '../engine/state.js';
 import { clock, cx, dayName, Empty, Field, fullDate, Ks, many, Money, NOTES, Photo, Pick, Select, Sheet, Text } from './parts.js';
-import { useShop } from './store.js';
+import { useDay, useShop } from './store.js';
 
 const VIEWS = [['today', 'Today'], ['profit', 'Profit'], ['own', 'What we own'], ['best', 'What sells']];
 // Profit, the bank and what the shop is worth are for the owner alone.
@@ -69,10 +69,10 @@ function Today() {
       ${moves.length > limit && html`<button class="second" onClick=${() => setLimit(limit + 100)}>Show earlier</button>`}
       ${!moves.length && html`<p class="quiet">Nothing yet today.</p>`}`}
     ${sheet === 'close' && html`<${CloseDay} day=${day} onClose=${() => setSheet(null)} />`}
-    ${sheet === 'expense' && html`<${AddCost} onClose=${() => setSheet(null)} />`}
-    ${sheet === 'transfer' && html`<${MoveMoney} onClose=${() => setSheet(null)} />`}
-    ${sheet === 'check' && html`<${CheckWallet} onClose=${() => setSheet(null)} />`}
-    ${sheet === 'tax' && html`<${PayTax} onClose=${() => setSheet(null)} />`}`;
+    ${sheet === 'expense' && allowed('expense') && html`<${AddCost} onClose=${() => setSheet(null)} />`}
+    ${sheet === 'transfer' && allowed('money') && html`<${MoveMoney} onClose=${() => setSheet(null)} />`}
+    ${sheet === 'check' && allowed('money') && html`<${CheckWallet} onClose=${() => setSheet(null)} />`}
+    ${sheet === 'tax' && allowed('money') && html`<${PayTax} onClose=${() => setSheet(null)} />`}`;
 }
 
 const TITLES = { sale: 'Sale', receive: 'Goods arrived', expense: 'Cost', transfer: 'Money moved', close: 'Day closed',
@@ -95,13 +95,14 @@ function Movement({ move }) {
 }
 
 function CloseDay({ day: today, onClose }) {
-  const { shop, act, say, allowed } = useShop();
+  const { shop, act, say, sure, allowed } = useShop();
   // I keep the day I started with. Another window may close it and open the next one.
   const [day] = useState(today);
   const [small, setSmall] = useState(0);
   const [notes, setNotes] = useState({});
   const [note, setNote] = useState('');
-  const [keep, setKeep] = useState(200000);
+  // Everything stays in the drawer until somebody says how much really goes to the bank.
+  const [toBank, setToBank] = useState(0);
   const [step, setStep] = useState('count');
   const [id] = useState(crypto.randomUUID());
   const counted = small + sum(NOTES, (n) => n * (notes[n] ?? 0));
@@ -111,9 +112,16 @@ function CloseDay({ day: today, onClose }) {
   const open = Object.values(shop.bills).filter((b) => b.parts.length);
   // A cashier counts without knowing the answer.
   const sees = allowed('reports');
-  const toBank = Math.max(0, counted - keep);
 
+  function compare() {
+    if (!isMoney(counted)) return say('Check the smaller money.', 'bad');
+    setStep('check');
+  }
   async function save() {
+    if (!isMoney(toBank) || toBank > counted) return say('You cannot take more than you counted.', 'bad');
+    const wrong = sees && difference ? ` The records say ${format(expected)} Ks, so ${format(Math.abs(difference))} Ks is written down as ${difference < 0 ? 'lost' : 'found'}.` : '';
+    const text = `You counted ${format(counted)} Ks.${wrong} ${format(toBank)} Ks goes to the bank and ${format(counted - toBank)} Ks stays in the drawer. This cannot be undone.`;
+    if (!(await sure('Close the day?', text, 'Close it'))) return;
     if (!(await act(rules.close, { day: day.id, counted, notes, note, toBank, shown: expected }, id))) {
       // Somebody sold while we counted. The next count starts from the new number.
       if (balance(shop, 'cash') === expected) return;
@@ -133,13 +141,13 @@ function CloseDay({ day: today, onClose }) {
         <b class="number">${format(n * (notes[n] ?? 0))}</b></label>`)}</div>
       <${Money} label="Smaller money, all together" value=${small} onInput=${setSmall} />
       <p class="bill-total"><span>Counted</span><b><${Ks} of=${counted} /></b></p>
-      <div class="row end"><button class="main" onClick=${() => setStep('check')}>Compare</button></div>`
+      <div class="row end"><button class="main" onClick=${compare}>Compare</button></div>`
     : html`
       <p>You counted <b><${Ks} of=${counted} /></b>.${sees && html` The records say <b><${Ks} of=${expected} /></b>.`}</p>
       ${sees && html`<p class="quiet">Since it opened: ${many(counts(shop, tradingDay(day)).sales, 'sale')}, <${Ks} of=${profit(shop, tradingDay(day)).sales} /> after returns.</p>`}
       ${sees && html`<p class=${cx('figure', difference < 0 && 'alert')}>${difference ? html`<${Ks} of=${difference} />` : 'It matches'}</p>`}
       ${(!sees || difference !== 0) && html`<${Text} label=${sees ? 'What may have happened?' : 'Anything the manager should know?'} value=${note} onInput=${setNote} />`}
-      <${Money} label="Leave in the drawer for tomorrow" value=${keep} onInput=${setKeep} hint=${`${format(toBank)} Ks goes to the bank.`} />
+      <${Money} label="Goes to the bank now" value=${toBank} onInput=${setToBank} hint=${`${format(counted - toBank)} Ks stays in the drawer for tomorrow.`} />
       <div class="row end"><button class="plain" onClick=${() => setStep('count')}>Count again</button>
         <button class="main" onClick=${save}>Close the day</button></div>`}
   <//>`;
@@ -147,21 +155,24 @@ function CloseDay({ day: today, onClose }) {
 
 const pocketNames = (list) => list.map((id) => [id, ACCOUNTS[id].name]);
 
-// What a pocket has after this. Only the owner may see that for the bank and the wallets.
-const leaves = (shop, sees, from, amount) =>
-  (from === 'cash' || sees) && POCKETS.includes(from) ? ` ${format(balance(shop, from) - amount)} Ks stays in ${ACCOUNTS[from].name}.` : '';
+// What a pocket has now, for the question before money leaves it. Only the owner may see that for the bank and the wallets.
+// The same number goes to the rule. If it changed while the question was open, nothing is saved.
+const seenIn = (shop, sees, from) => ((from === 'cash' || sees) && POCKETS.includes(from) ? balance(shop, from) : undefined);
+const leaves = (had, from, amount) => (had === undefined ? '' : ` ${format(had - amount)} Ks stays in ${ACCOUNTS[from].name}.`);
 
 function AddCost({ onClose }) {
   const { shop, act, say, sure, allowed } = useShop();
   const [form, setForm] = useState({ kind: 'transport', amount: 0, from: 'cash', note: '' });
+  const day = useDay();
   const [id] = useState(crypto.randomUUID());
   const set = (key) => (value) => setForm({ ...form, [key]: value });
   const save = async (event) => {
     event.preventDefault();
     if (!form.amount) return say('Enter the amount.', 'bad');
-    const text = `${format(form.amount)} Ks for ${ACCOUNTS[form.kind].name}, from ${ACCOUNTS[form.from].name}.${leaves(shop, allowed('money'), form.from, form.amount)} This cannot be undone.`;
+    const had = seenIn(shop, allowed('money'), form.from);
+    const text = `${format(form.amount)} Ks for ${ACCOUNTS[form.kind].name}, from ${ACCOUNTS[form.from].name}.${leaves(had, form.from, form.amount)} This cannot be undone.`;
     if (!(await sure('Save this cost?', text, 'Save it'))) return;
-    if (!(await act(rules.expense, form, id))) return;
+    if (!(await act(rules.expense, { ...form, had, day }, id))) return;
     say('Cost saved.');
     onClose();
   };
@@ -177,15 +188,17 @@ function AddCost({ onClose }) {
 function MoveMoney({ onClose }) {
   const { shop, act, say, sure } = useShop();
   const [form, setForm] = useState({ from: 'kbz', to: 'bank', amount: 0, fee: 0, note: '' });
+  const day = useDay();
   const [id] = useState(crypto.randomUUID());
   const set = (key) => (value) => setForm({ ...form, [key]: value });
   const places = pocketNames([...POCKETS, 'owner']);
   const save = async (event) => {
     event.preventDefault();
     if (!form.amount) return say('Enter the amount.', 'bad');
-    const text = `${format(form.amount)} Ks from ${ACCOUNTS[form.from].name} to ${ACCOUNTS[form.to].name}${form.fee ? `, and ${format(form.fee)} Ks fee` : ''}.${leaves(shop, true, form.from, form.amount + form.fee)} This cannot be undone.`;
+    const had = seenIn(shop, true, form.from);
+    const text = `${format(form.amount)} Ks from ${ACCOUNTS[form.from].name} to ${ACCOUNTS[form.to].name}${form.fee ? `, and ${format(form.fee)} Ks fee` : ''}.${leaves(had, form.from, form.amount + form.fee)} This cannot be undone.`;
     if (!(await sure('Move this money?', text, 'Move it'))) return;
-    if (!(await act(rules.transfer, form, id))) return;
+    if (!(await act(rules.transfer, { ...form, had, day }, id))) return;
     say('Money moved.');
     onClose();
   };
@@ -202,22 +215,29 @@ function CheckWallet({ onClose }) {
   const { shop, act, say, sure } = useShop();
   const [pocket, setPocket] = useState(shop.settings.ways.find((w) => w !== 'cash') ?? 'bank');
   const [counted, setCounted] = useState(null);
+  // The number our book had when the person looked at the app. A payment that comes in later belongs to the next look.
+  const [shown, setShown] = useState(balance(shop, pocket));
+  const day = useDay();
   const [note, setNote] = useState('');
   const [id] = useState(crypto.randomUUID());
-  const shown = balance(shop, pocket);
+  const startAt = (id) => {
+    setPocket(id);
+    setShown(balance(shop, id));
+    setCounted(null);
+  };
   const difference = counted - shown;
   const save = async (event) => {
     event.preventDefault();
     if (counted === null) return say('Enter what the app shows.', 'bad');
     const text = `The book changes from ${format(shown)} to ${format(counted)} Ks, and ${format(Math.abs(difference))} Ks becomes ${difference < 0 ? 'a loss' : 'a gain'}. This cannot be undone.`;
     if (difference && !(await sure('Change the book?', text, 'Change it'))) return;
-    if (!(await act(rules.checkPocket, { pocket, counted, note, shown }, id))) return;
+    if (!(await act(rules.checkPocket, { pocket, counted, note, shown, day }, id))) return balance(shop, pocket) !== shown && startAt(pocket);
     say('Checked. The book now matches the app.');
     onClose();
   };
   return html`<${Sheet} title="Check a wallet" onClose=${onClose}><form class="stack" onSubmit=${save}>
-    <${Select} label="Which one" value=${pocket} onChange=${setPocket} options=${pocketNames(['kbz', 'wave', 'card', 'bank'])} />
-    <${Money} label="Amount shown in its own app" blank=${null} value=${counted} onInput=${setCounted} hint=${`Our book says ${format(shown)} Ks.`} />
+    <${Select} label="Which one" value=${pocket} onChange=${startAt} options=${pocketNames(['kbz', 'wave', 'card', 'bank'])} />
+    <${Money} key=${`${pocket} ${shown}`} label="Amount shown in its own app" blank=${null} value=${counted} onInput=${setCounted} hint=${`Our book says ${format(shown)} Ks.`} />
     ${counted !== null && difference !== 0 && html`<${Text} label=${`${format(difference)} Ks different. What happened?`} value=${note} onInput=${setNote} />`}
     <div class="row end"><button class="main">Save the check</button></div></form><//>`;
 }
@@ -226,14 +246,16 @@ function PayTax({ onClose }) {
   const { shop, act, say, sure } = useShop();
   const owed = -balance(shop, 'tax');
   const [form, setForm] = useState({ amount: owed, from: 'bank', note: '' });
+  const day = useDay();
   const [id] = useState(crypto.randomUUID());
   const set = (key) => (value) => setForm({ ...form, [key]: value });
   const save = async (event) => {
     event.preventDefault();
     if (!form.amount || form.amount > owed) return say(`Enter an amount up to ${format(owed)} Ks.`, 'bad');
-    const text = `${format(form.amount)} Ks from ${ACCOUNTS[form.from].name}. ${format(owed - form.amount)} Ks of tax is left to pay.${leaves(shop, true, form.from, form.amount)} This cannot be undone.`;
+    const had = seenIn(shop, true, form.from);
+    const text = `${format(form.amount)} Ks from ${ACCOUNTS[form.from].name}. ${format(owed - form.amount)} Ks of tax is left to pay.${leaves(had, form.from, form.amount)} This cannot be undone.`;
     if (!(await sure('Save this tax payment?', text, 'Save it'))) return;
-    if (!(await act(rules.payTax, { ...form, shown: owed }, id))) return;
+    if (!(await act(rules.payTax, { ...form, shown: owed, had, day }, id))) return;
     say('Tax payment saved.');
     onClose();
   };

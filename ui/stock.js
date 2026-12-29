@@ -2,7 +2,7 @@ import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
 import { format, sum } from '../engine/money.js';
 import { lowStock } from '../engine/reports.js';
-import { PLACES, stockList, stockOf } from '../engine/state.js';
+import { forSale, PLACES, stockList, stockOf } from '../engine/state.js';
 import { Buying } from './buying.js';
 import { Count } from './count.js';
 import { Labels } from './labels.js';
@@ -30,6 +30,8 @@ function Pieces() {
   const [openId, setOpen] = useState(null);
   const here = stockList(shop);
   const kept = sum(here, (v) => stockOf(shop, v.id).aside);
+  const free = (list) => sum(list, (v) => stockOf(shop, v.id).free);
+  const hidden = free(here.filter((v) => !forSale(shop, v.id)));
   const products = Object.values(shop.products)
     .filter((p) => p.name.toLowerCase().includes(text.toLowerCase().trim()))
     .map((product) => {
@@ -39,7 +41,7 @@ function Pieces() {
     })
     .filter(({ own }) => own.length);
   const low = lowStock(shop);
-  const empty = here.filter((v) => v.active && stockOf(shop, v.id).shop === 0 && stockOf(shop, v.id).store > 0);
+  const empty = here.filter((v) => forSale(shop, v.id) && stockOf(shop, v.id).shop === 0 && stockOf(shop, v.id).store > 0);
 
   async function fill() {
     const lines = empty.map((v) => ({ variant: v.id, qty: Math.min(2, stockOf(shop, v.id).store) }));
@@ -49,7 +51,7 @@ function Pieces() {
   }
   return html`
     <div class="facts">
-      <p><b>${format(sum(products, (p) => p.left))}</b> pieces to sell${kept > 0 && `, ${kept} set aside`}</p>
+      <p><b>${format(free(here) - hidden)}</b> pieces to sell${kept > 0 && `, ${kept} set aside`}${hidden > 0 && `, ${hidden} hidden`}</p>
       ${allowed('reports') && html`<p><b><${Ks} of=${sum(products, (p) => p.value)} /></b> at cost</p>`}
       <p><b>${low.length}</b> ${low.length === 1 ? 'size' : 'sizes'} running low</p>
     </div>
@@ -144,7 +146,7 @@ function OneSize({ variant }) {
     <div class="row">
       <${Pick} small label="From" value=${from} onPick=${(place) => { setFrom(place); setQty(0); }}
         options=${[['store', `Storeroom, ${stock.store}`], ['shop', `Shop floor, ${stock.shop}`]]} />
-      <${Stepper} value=${qty} max=${stock[from]} onChange=${setQty} label="Pieces" />
+      <${Stepper} value=${qty} max=${stock[from]} onChange=${setQty} label=${variantName(variant)} />
       <button class="second" disabled=${!qty} onClick=${move}>Move to ${PLACES[to].toLowerCase()}</button>
     </div>
     ${allowed('stock') && html`<div class="row">

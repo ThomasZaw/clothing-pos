@@ -201,6 +201,7 @@ export function sampleRecords(shopInfo, now = Date.now()) {
       lines: [{ variant: piece.id, qty: 1 }],
       payments: [{ way: taken.includes('kbz') ? 'kbz' : taken[0], amount: 10000 }],
       collectBy: now + 9 * 24 * HOUR,
+      now,
     };
     run(rules.aside, 'min-khant', input, Math.max(startOfDay(now), now - 60000));
   }

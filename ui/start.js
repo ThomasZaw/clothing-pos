@@ -3,7 +3,7 @@ import { openShop } from '../engine/log.js';
 import { typedMoney } from '../engine/money.js';
 import { NotAllowed, returnWords } from '../engine/rules.js';
 import { COLOURS, photoOf } from '../shops/garments.js';
-import { newShop, sizesOf } from '../shops/new.js';
+import { needsName, newShop, sizesOf } from '../shops/new.js';
 import { ColoursAndSizes, LOOKS, ROUNDING } from './item.js';
 import { Money, Photo, Pick, Select, Text } from './parts.js';
 import { WAYS } from './receipt.js';
@@ -79,7 +79,7 @@ function Start({ log }) {
     </fieldset>
 
     <fieldset><legend>The money you have today</legend>
-      <div class="two">${[...Object.entries(HOLDS).filter(([way]) => form.ways.includes(way)), ['bank', 'In the bank now']].map(([way, label]) => html`
+      <div class="two">${[...Object.entries(HOLDS).filter(([way]) => way === 'cash' || form.ways.includes(way)), ['bank', 'In the bank now']].map(([way, label]) => html`
         <${Money} key=${way} label=${label} value=${form.money[way]} onInput=${(amount) => change({ money: { ...form.money, [way]: amount } })} />`)}</div>
       <p class="quiet">Only money that belongs to the shop. Leave a field empty if there is none.</p>
     </fieldset>
@@ -100,7 +100,7 @@ function NewItem({ item, onChange, onRemove }) {
   const sizes = sizesOf(item.sizes);
   const piece = (key) => (event) => onChange({ pieces: { ...item.pieces, [key]: Math.min(9999, typedMoney(event.target.value)) } });
   return html`<div class="new-item">
-    <div class="two"><${Text} label="Name" value=${item.name} onInput=${(name) => onChange({ name })} />
+    <div class="two"><${Text} label="Name" value=${item.name} onInput=${(name) => onChange({ name })} required=${needsName(item)} />
       <${Text} label="Group" value=${item.group} onInput=${(group) => onChange({ group })} hint="For example: Tops, Bottoms." /></div>
     <${ColoursAndSizes} value=${item} onChange=${onChange} />
     <div class="two"><${Money} label="Selling price" value=${item.price} onInput=${(price) => onChange({ price })} />

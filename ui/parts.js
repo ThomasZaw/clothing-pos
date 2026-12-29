@@ -57,16 +57,17 @@ export function Text({ label, value, onInput, hint, ...rest }) {
 
 const NO_AMOUNT = 'Type only the amount, like 45,600.';
 
-// Shows 45,600 while the value stays a plain number. Give blank=${null} where an empty field must not mean zero.
+// Shows 45,600 while the value stays a plain number. Something wrong gives NaN, so no form can take it for zero. Give blank=${null} where an empty field must not mean zero.
 export function Money({ label, value, onInput, hint, blank = 0, ...rest }) {
   const [text, setText] = useState('');
   const isWrong = !isMoneyText(text);
   const read = (e) => {
     const typed = e.target.value;
-    // A minus or a letter is not guessed away. The field stays empty for the form until it is an amount.
+    // A minus or a letter is not guessed away.
     e.target.setCustomValidity(isMoneyText(typed) ? '' : NO_AMOUNT);
     setText(typed);
-    onInput(isMoneyText(typed) && plainDigits(typed) ? typedMoney(typed) : blank);
+    if (!isMoneyText(typed)) return onInput(NaN);
+    onInput(plainDigits(typed) ? typedMoney(typed) : blank);
   };
   const zero = value === 0 && blank === null ? '0' : '';
   // While someone types 45,600.00 the dot has to stay, or the next zero would make it ten times more.
@@ -97,10 +98,10 @@ export function Pick({ label, value, onPick, options, small }) {
 // null means nobody answered yet. It shows a small line, and minus turns it into a real zero.
 export function Stepper({ value, onChange, min = 0, max = 999, label }) {
   return html`<div class="stepper" role="group" aria-label=${label}>
-    <button type="button" disabled=${value !== null && value <= min} onClick=${() => onChange(value === null ? 0 : value - 1)} aria-label="One less">
+    <button type="button" disabled=${value !== null && value <= min} onClick=${() => onChange(value === null ? 0 : value - 1)} aria-label=${`One less, ${label}`}>
       <${Icon} name="minus" /></button>
     <output>${value ?? '-'}</output>
-    <button type="button" disabled=${value >= max} onClick=${() => onChange((value ?? 0) + 1)} aria-label="One more">
+    <button type="button" disabled=${value >= max} onClick=${() => onChange((value ?? 0) + 1)} aria-label=${`One more, ${label}`}>
       <${Icon} name="plus" /></button>
   </div>`;
 }

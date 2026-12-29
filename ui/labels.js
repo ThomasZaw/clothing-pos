@@ -22,7 +22,7 @@ export function Labels() {
         options=${[['one', 'One of each size'], ['all', 'One for every piece']]} /></div>
       <button class="main" onClick=${() => print()}><${Icon} name="print" /> Print ${tags.length}</button>
     </div>
-    <div class="tags print-area">${tags.map((v) => html`<div class="tag">
+    <div class="tags">${tags.map((v) => html`<div class="tag">
       <i class="hole" />
       <p class="tag-shop">${shop.settings.name}</p>
       <p>${product.name}</p>

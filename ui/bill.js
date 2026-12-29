@@ -10,14 +10,15 @@ import { newCart, useShop } from './store.js';
 
 // Bills that wait: on hold, or left open somewhere with wallet money already in. No money may be without a bill.
 export function waitingBills(shop, cart) {
-  const held = Object.values(shop.held);
+  // Another window may have finished a bill that is still on hold here.
+  const held = Object.values(shop.held).filter((h) => !shop.bills[h.cart.bill]?.isPaid);
   const known = new Set([cart.bill, ...held.map((h) => h.cart.bill)]);
   const left = Object.values(shop.bills).filter((b) => b.parts.length && !known.has(b.cart.bill));
   return [...held, ...left.map((b) => ({ ...b, id: b.cart.bill, isLeft: true, pieces: sum(b.cart.lines, (l) => l.qty) }))];
 }
 
 export function Bill({ open, onClose, onPay }) {
-  const { shop, cart, setCart, act, say, sure } = useShop();
+  const { shop, cart, setCart, hasMoney, act, say, sure } = useShop();
   const [editing, setEditing] = useState(null);
   const [sheet, setSheet] = useState(null);
   const priced = rules.priceCart(shop, cart);
@@ -30,23 +31,22 @@ export function Bill({ open, onClose, onPay }) {
   const saved = priced.gross - priced.total;
 
   const change = (variant, changes) =>
-    setCart((old) => ({
+    hasMoney() || setCart((old) => ({
       ...old,
       lines: old.lines.map((l) => (l.variant === variant ? { ...l, ...changes } : l)).filter((l) => l.qty > 0),
     }));
 
   function remove({ variant, qty, off }) {
+    if (hasMoney()) return;
     setEditing(null);
     // The last piece is gone, so the next one is for somebody else. The old customer and discount go too.
-    if (cart.lines.length === 1 && !back && !parts.length) return empty('Removed.');
+    if (cart.lines.length === 1 && !back) return empty('Removed.');
     change(variant, { qty: 0 });
     // Undo brings back this one line, not the whole old bill. Something new may be on it by then.
     say('Removed.', 'good', () => setCart((now) => ({
       ...now, lines: [...now.lines.filter((l) => l.variant !== variant), { variant, qty, off }],
     })));
   }
-  // Money from a wallet is already with us, so the bill cannot just go away.
-  const hasMoney = () => parts.length > 0 && !say('Some money is already in. Press Pay, then finish it or take it off there.', 'bad');
   function empty(text) {
     const before = cart;
     setCart(newCart());
@@ -71,7 +71,7 @@ export function Bill({ open, onClose, onPay }) {
   }
   function pay() {
     if (!openDay(shop)) return say('Open the day first. You will find it in Money.', 'bad');
-    if (due < 0 && !rules.givesMoneyBack(shop.settings)) return say('This shop gives no money back. Add pieces for at least the same amount.', 'bad');
+    if (due < 0 && !rules.givesMoneyBack(rules.termsOf(shop, shop.sales.get(cart.back.sale)))) return say('This shop gives no money back. Add pieces for at least the same amount.', 'bad');
     onPay();
   }
   useEffect(() => {
@@ -100,7 +100,7 @@ export function Bill({ open, onClose, onPay }) {
         ${back?.map((line) => html`<div class="bill-line back" key=${`back-${line.index}`}>
           <${Photo} of=${shop.variants[line.variant].photo} />
           <span class="bill-name">${shop.products[shop.variants[line.variant].product].name}
-            <small>${line.qty > 1 ? `${line.qty} coming back` : 'Coming back'}</small></span>
+            <small>${variantName(shop.variants[line.variant])}, ${line.qty > 1 ? `${line.qty} coming back` : 'coming back'}${cart.back.lines.find((l) => l.index === line.index).damaged ? ', damaged' : ''}</small></span>
           <span class="number">${format(-line.credit)}</span>
         </div>`)}
         ${priced.lines.map((line) => {
@@ -114,7 +114,7 @@ export function Bill({ open, onClose, onPay }) {
               <span class="number">${line.net < line.gross && html`<s>${format(line.gross)}</s>`}${format(line.net)}</span>
             </button>
             ${isOpen && html`<div class="bill-edit">
-              <${Stepper} value=${line.qty} min=${1} onChange=${(qty) => change(line.variant, { qty })} label="Pieces" />
+              <${Stepper} value=${line.qty} min=${1} onChange=${(qty) => change(line.variant, { qty })} label=${`${shop.products[variant.product].name}, ${variantName(variant)}`} />
               <${Pick} small label="Discount" value=${line.off?.value ?? 0}
                 onPick=${(value) => change(line.variant, { off: value ? { kind: 'percent', value } : null })}
                 options=${[[0, 'Full'], [10, '10%'], [20, '20%']]} />
@@ -126,11 +126,11 @@ export function Bill({ open, onClose, onPay }) {
 
       ${!isEmpty && html`<div class="bill-foot">
         <div class="bill-extra">
-          <button class="line-button" onClick=${() => setSheet('customer')}>
+          <button class="line-button" onClick=${() => hasMoney() || setSheet('customer')}>
             <span>${cart.customer ? shop.customers[cart.customer].name : 'Add customer'}</span>
             ${priced.member && html`<b>${priced.member.name}, ${priced.member.percent}% off</b>`}
           </button>
-          <button class="line-button" onClick=${() => setSheet('discount')}>
+          <button class="line-button" onClick=${() => hasMoney() || setSheet('discount')}>
             <span>${saved > 0 ? 'Discount' : 'Add discount'}</span>
             ${saved > 0 && html`<b class="number">${format(-saved)}</b>`}
           </button>

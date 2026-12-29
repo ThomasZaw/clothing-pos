@@ -3,7 +3,7 @@ import * as rules from '../engine/rules.js';
 import { format, plainDigits, roundDown, sum } from '../engine/money.js';
 import { cx, dayName, Empty, fullDate, Icon, Ks, many, Money, Photo, Pick, Sheet, Text, variantName } from './parts.js';
 import { Receipt, Slip, WAYS } from './receipt.js';
-import { useShop } from './store.js';
+import { useDay, useShop } from './store.js';
 
 const find = (shop, text) => {
   const words = text.toLowerCase().trim();
@@ -15,11 +15,12 @@ const find = (shop, text) => {
 function CustomerForm({ customer = { name: '', phone: '' }, onSaved }) {
   const { act } = useShop();
   const [form, setForm] = useState(customer);
+  const [was] = useState(customer.id && customer);
   const [id] = useState(customer.id ?? crypto.randomUUID());
   const set = (key) => (value) => setForm({ ...form, [key]: value });
   async function save(event) {
     event.preventDefault();
-    if (await act(rules.customer, { ...form, id })) onSaved(id);
+    if (await act(rules.customer, { ...form, id, was })) onSaved(id);
   }
   return html`<form class="stack" onSubmit=${save}>
     <${Text} label="Name" value=${form.name} onInput=${set('name')} required />
@@ -88,7 +89,7 @@ export function People() {
 }
 
 function Customer({ id, onClose }) {
-  const { shop, setCart, go } = useShop();
+  const { shop, setCart, hasMoney, go } = useShop();
   const [editing, setEditing] = useState(false);
   const customer = shop.customers[id];
   const sales = [...shop.sales.values()].filter((s) => s.customer === id).reverse();
@@ -97,6 +98,7 @@ function Customer({ id, onClose }) {
   const next = shop.settings.levels.find((l) => l.from > spent);
   const from = now?.from ?? 0;
   const sell = () => {
+    if (hasMoney()) return;
     setCart({ customer: id });
     go('sell');
   };
@@ -149,6 +151,7 @@ function AsideSheet({ item, onClose }) {
   const [fee, setFee] = useState(0);
   const [cancelling, setCancelling] = useState(false);
   const [id] = useState(crypto.randomUUID());
+  const day = useDay();
   const ways = shop.settings.ways.map((w) => [w, WAYS[w]]);
   // Cash is rounded down, the same as on the Pay screen. So 28,000 finishes a rest of 28,049.
   const enough = way === 'cash' ? roundDown(left, shop.settings.cashStep) : left;
@@ -158,7 +161,7 @@ function AsideSheet({ item, onClose }) {
   async function pay(event) {
     event.preventDefault();
     const rule = all ? rules.asideCollect : rules.asidePay;
-    if (!(await act(rule, { aside: item.id, payments: left ? [{ way, amount, given: amount }] : [], shown: left }, id))) return;
+    if (!(await act(rule, { aside: item.id, payments: left ? [{ way, amount, given: amount }] : [], shown: left, day }, id))) return;
     if (all) return setSaleId(id);
     say('Payment saved.');
     onClose();
@@ -167,7 +170,7 @@ function AsideSheet({ item, onClose }) {
     event.preventDefault();
     const text = `${shop.customers[item.customer].name} gets ${format(back)} Ks back in ${WAYS[way]}. Put ${many(sum(item.lines, (l) => l.qty), 'piece')} back on the shelf. This cannot be undone.`;
     if (!(await sure('Cancel this set aside?', text, 'Cancel it'))) return;
-    if (!(await act(rules.asideCancel, { aside: item.id, fee, way, shown: paid }, id))) return;
+    if (!(await act(rules.asideCancel, { aside: item.id, fee, way, shown: paid, day }, id))) return;
     say(`Back on the shelf. Give back ${format(back)} Ks.`);
     onClose();
   }

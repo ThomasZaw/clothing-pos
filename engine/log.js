@@ -1,5 +1,5 @@
 import { rehearse, strictRebuild } from './check.js';
-import { NotAllowed } from './rules.js';
+import { NotAllowed, sameDay } from './rules.js';
 import { apply, emptyShop } from './state.js';
 
 // Keeps the records in the browser (IndexedDB) and gives the screen a shop that is always up to date.
@@ -94,6 +94,7 @@ export async function openShop(name, onReset) {
           throw new NotAllowed('This was already saved in another window. Close it and look again.');
         }
         if (by && !shop.staff[by]?.active) throw new NotAllowed('This person cannot sign in any more.');
+        sameDay(shop, input?.day);
         const record = { id, at: Date.now(), by, ...rule(shop, by, input) };
         try {
           rehearse(shop, record);
@@ -139,9 +140,22 @@ export async function openShop(name, onReset) {
   };
 }
 
-export const toBackup = (records) => JSON.stringify({ app: 'zx-pos', version: 1, records });
+// One number made from all the letters of the file. It finds a file that was cut or changed by accident.
+// It is no lock: somebody who wants to cheat can work it out again.
+function fingerprint(text) {
+  let [a, b] = [0xdeadbeef, 0x41c6ce57];
+  for (let i = 0; i < text.length; i += 1) {
+    a = Math.imul(a ^ text.charCodeAt(i), 2654435761);
+    b = Math.imul(b ^ text.charCodeAt(i), 1597334677);
+  }
+  return `${(a >>> 0).toString(16)}${(b >>> 0).toString(16)}`;
+}
+const sealOf = (records) => ({ count: records.length, mark: fingerprint(JSON.stringify(records)) });
 
-export function fromBackup(text) {
+export const toBackup = (records) => JSON.stringify({ app: 'zx-pos', version: 1, seal: sealOf(records), records });
+
+// shop is what the file would give us. isWhole is null for an older file, because it does not say how long it was.
+export function readBackup(text) {
   let file;
   try {
     file = JSON.parse(text);
@@ -150,10 +164,12 @@ export function fromBackup(text) {
   }
   if (file?.app !== 'zx-pos' || !Array.isArray(file.records)) throw new Error('This file is not a backup.');
   if (file.version !== 1) throw new Error('This backup is from a newer version.');
+  const isWhole = file.seal ? JSON.stringify(file.seal) === JSON.stringify(sealOf(file.records)) : null;
   try {
-    strictRebuild(file.records);
+    if (isWhole === false) throw new Error('The file is not the one that was saved.');
+    return { records: file.records, shop: strictRebuild(file.records), isWhole };
   } catch {
     throw new Error('This backup is damaged. Nothing was changed.');
   }
-  return file.records;
 }
+export const fromBackup = (text) => readBackup(text).records;

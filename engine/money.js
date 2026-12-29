@@ -5,7 +5,9 @@ export const sum = (list, pick = (x) => x) => list.reduce((total, item) => total
 export const percentOf = (amount, percent) => Math.floor((amount * percent) / 100);
 export const roundDown = (amount, step) => (step > 1 ? Math.floor(amount / step) * step : amount);
 
+// An amount that was typed wrong is not a number. The screen shows ? until it is right.
 export function format(amount) {
+  if (Number.isNaN(amount)) return '?';
   const digits = String(Math.abs(amount)).replace(/\B(?=(\d{3})+$)/g, ',');
   return amount < 0 ? `-${digits}` : digits;
 }

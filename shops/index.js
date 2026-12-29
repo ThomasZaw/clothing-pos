@@ -7,7 +7,6 @@ const common = { tax: 0, cashStep: 50, ways: EVERY_WAY, discountLimit: 10, refun
 
 export const SHOPS = {
   'hnin-lane': {
-    about: 'A quiet boutique. The bill is a real paper receipt.',
     settings: {
       ...common,
       name: 'Hnin Lane',
@@ -37,7 +36,6 @@ export const SHOPS = {
   },
 
   'street-19': {
-    about: 'Street wear. Big pieces on a dark rail, the bill along the bottom.',
     settings: {
       ...common,
       name: 'Street 19',
@@ -61,7 +59,6 @@ export const SHOPS = {
   },
 
   'little-tamarind': {
-    about: 'Clothes for children. Large tiles for busy hands.',
     settings: {
       ...common,
       name: 'Little Tamarind',
@@ -87,7 +84,6 @@ export const SHOPS = {
   },
 
   'shwe-acheik': {
-    about: 'A silk house. One piece at a time, shown the way staff show it.',
     settings: {
       ...common,
       name: 'Shwe Acheik House',
@@ -115,7 +111,6 @@ export const SHOPS = {
   },
 
   'depot-48': {
-    about: 'A fast outlet counter. Scan, type, pay. No mouse needed.',
     settings: {
       ...common,
       name: 'Depot 48',

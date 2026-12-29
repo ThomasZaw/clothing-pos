@@ -1,5 +1,5 @@
 import { html, useState } from '../vendor/preact-htm.js';
-import { givesMoneyBack, partsOf, returnValue, returnWords } from '../engine/rules.js';
+import { givesMoneyBack, returnValue, returnWords, termsOf } from '../engine/rules.js';
 import { format, sum } from '../engine/money.js';
 import { startOfDay } from '../engine/reports.js';
 import { clock, cx, dayName, Empty, Icon, Ks, many, Photo, Pick, Stepper, useScanner, variantName } from './parts.js';
@@ -13,11 +13,11 @@ export function Sales() {
   const [limit, setLimit] = useState(40);
   const all = [...shop.sales.values()].reverse();
   const needle = text.toLowerCase().trim();
-  const about = (s) => `${s.no} ${shop.customers[s.customer]?.name ?? ''} ${shop.customers[s.customer]?.phone ?? ''} ${paid(s)}`;
+  const about = (s) => `${s.no} ${shop.customers[s.customer]?.name ?? ''} ${shop.customers[s.customer]?.phone ?? ''} ${worth(s)}`;
   const found = needle ? all.filter((s) => about(s).toLowerCase().includes(needle)) : all;
   const sale = shop.sales.get(openId);
   const totals = new Map();
-  for (const s of found) totals.set(startOfDay(s.at), (totals.get(startOfDay(s.at)) ?? 0) + paid(s));
+  for (const s of found) totals.set(startOfDay(s.at), (totals.get(startOfDay(s.at)) ?? 0) + worth(s));
   const days = Map.groupBy(found.slice(0, limit), (s) => startOfDay(s.at));
 
   useScanner((code) => {
@@ -32,11 +32,11 @@ export function Sales() {
       <div class="tools"><div class="find"><${Icon} name="search" />
         <input value=${text} onInput=${(e) => setText(e.target.value)} placeholder="Number, name, phone or amount" aria-label="Find a receipt" /></div></div>
       ${[...days].map(([day, sales]) => html`<div key=${day}>
-        <h3 class="day"><span>${dayName(day)}</span><span>Paid ${format(totals.get(day))}</span></h3>
+        <h3 class="day"><span>${dayName(day)}</span><span>Receipts ${format(totals.get(day))}</span></h3>
         <ul class="list">${sales.map((s) => html`<li key=${s.id}>
           <button class="list-row" aria-pressed=${s.id === openId} onClick=${() => setOpen(s.id)}>
             <span>${shop.customers[s.customer]?.name ?? s.no}<small>${clock(s.at)}, ${what(s)}</small></span>
-            <b class="number">${format(paid(s))}</b>
+            <b class="number">${format(worth(s))}</b>
           </button></li>`)}</ul>
       </div>`)}
       ${!found.length && html`<${Empty} title="No receipt found">Try the last numbers, or scan the receipt.<//>`}
@@ -49,8 +49,9 @@ export function Sales() {
   </div>`;
 }
 
-// What really went in or out, after the cash was rounded. The list, its totals and the search all use this one number.
-const paid = (sale) => sum(sale.payments, (p) => p.amount);
+// What the receipt is worth, after the cash was rounded. A deposit or a first part may have come on another day.
+// So this is not the money of that day. The money book on the Money page has that.
+const worth = (sale) => sale.total - (sale.back?.credit ?? 0) - sale.rounding;
 
 function what(sale) {
   if (!sale.lines.length) return 'return';
@@ -59,7 +60,7 @@ function what(sale) {
 }
 
 function SaleDetail({ sale, onBack }) {
-  const { shop, cart, setCart, go, say } = useShop();
+  const { shop, cart, setCart, hasMoney, go, say } = useShop();
   const [choosing, setChoosing] = useState(false);
   const [lines, setLines] = useState(sale.lines.map((_, index) => ({ index, qty: 0, damaged: false })));
   const [reason, setReason] = useState('Wrong size');
@@ -70,7 +71,8 @@ function SaleDetail({ sale, onBack }) {
   const change = (index, changes) => setLines(lines.map((l) => (l.index === index ? { ...l, ...changes } : l)));
 
   function toBill() {
-    if (cart.lines.length || partsOf(shop, cart.bill).length) return say('Finish or hold the bill you have open first.', 'bad');
+    if (hasMoney()) return;
+    if (cart.lines.length) return say('Finish or hold the bill you have open first.', 'bad');
     setCart({ ...newCart(), customer: sale.customer, back: { sale: sale.id, lines: chosen, reason } });
     go('sell');
   }
@@ -91,7 +93,7 @@ function SaleDetail({ sale, onBack }) {
             <span>${line.name}<small>${variantName(line)}${left ? '' : ', already back'}</small>
               ${lines[i].qty > 0 && html`<label class="check"><input type="checkbox" checked=${lines[i].damaged}
                 onChange=${(e) => change(i, { damaged: e.target.checked })} /> It is damaged</label>`}</span>
-            <${Stepper} value=${lines[i].qty} max=${left} onChange=${(qty) => change(i, { qty })} label="Pieces coming back" />
+            <${Stepper} value=${lines[i].qty} max=${left} onChange=${(qty) => change(i, { qty })} label=${`coming back, ${line.name}, ${variantName(line)}`} />
           </li>`;
         })}</ul>
         <${Pick} small label="Why" value=${reason} onPick=${setReason}
@@ -101,7 +103,7 @@ function SaleDetail({ sale, onBack }) {
           <button class="plain" onClick=${() => setChoosing(false)}>Go back</button>
           <button class="main" disabled=${!chosen.length} onClick=${toBill}>Continue to the bill</button>
         </div>
-        <p class="quiet">${givesMoneyBack(shop.settings) ? 'Add new pieces there for an exchange, or give the money back.'
-          : 'This shop gives no money back. Add new pieces there for at least the same amount.'} ${returnWords(shop.settings)}</p>
+        <p class="quiet">${givesMoneyBack(termsOf(shop, sale)) ? 'Add new pieces there for an exchange, or give the money back.'
+          : 'This shop gives no money back. Add new pieces there for at least the same amount.'} ${returnWords(termsOf(shop, sale))}</p>
       </div>`}`;
 }

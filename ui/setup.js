@@ -1,12 +1,14 @@
 import { html, useState } from '../vendor/preact-htm.js';
 import * as rules from '../engine/rules.js';
-import { format, plainDigits } from '../engine/money.js';
-import { fromBackup, toBackup } from '../engine/log.js';
+import { format, plainDigits, sum } from '../engine/money.js';
+import { readBackup, toBackup } from '../engine/log.js';
+import { sinceBackup } from '../engine/reports.js';
+import { balance, stockOf } from '../engine/state.js';
 import { SHOPS } from '../shops/index.js';
 import { variantsOf } from '../shops/new.js';
 import { sampleRecords } from '../shops/sample.js';
 import { ColoursAndSizes, LOOKS, ROUNDING } from './item.js';
-import { cx, fullDate, Ks, Money, Photo, Pick, Select, Sheet, Text } from './parts.js';
+import { clock, cx, fullDate, Ks, many, Money, Photo, Pick, Select, Sheet, Text } from './parts.js';
 import { WAYS } from './receipt.js';
 import { startOver, useShop } from './store.js';
 
@@ -31,6 +33,8 @@ function ShopDetails() {
   const { settings } = shop;
   // A shop from before the return setting: what its receipt promised is already chosen here.
   const [form, setForm] = useState({ ...settings, refunds: rules.givesMoneyBack(settings) ? 'money' : 'exchange' });
+  // Only what was changed here is saved. Another window may have changed the rest.
+  const [first, setFirst] = useState({ ...settings });
   const set = (key) => (value) => setForm({ ...form, [key]: value });
   const number = (key) => (value) => set(key)(Math.max(0, Math.floor(Number(value)) || 0));
   const flip = (way) => set('ways')(form.ways.includes(way) ? form.ways.filter((w) => w !== way) : [...form.ways, way]);
@@ -39,14 +43,17 @@ function ShopDetails() {
   const save = async (event) => {
     event.preventDefault();
     // A level without a name is one the owner took away.
-    const levels = form.levels.filter((l) => l.name.trim());
-    if (!(await act(rules.settings, { ...form, levels }))) return;
-    set('levels')(levels);
+    const now = { ...form, levels: form.levels.filter((l) => l.name.trim()) };
+    const changed = Object.entries(now).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(first[key]));
+    if (changed.length && !(await act(rules.settings, Object.fromEntries(changed)))) return;
+    setFirst({ ...settings });
+    setForm({ ...settings });
     say('Saved.');
   };
   // A new look is safe to try at once. Nothing else changes.
   const tryLook = async (look) => {
     setForm({ ...form, look });
+    setFirst({ ...first, look });
     await act(rules.settings, { look });
   };
   return html`<form class="stack narrow" onSubmit=${save}>
@@ -109,7 +116,7 @@ function ItemForm({ item, onClose }) {
 
   const save = async (event) => {
     event.preventDefault();
-    if (!(await act(rules.product, { ...form, id, variants: item ? own : variantsOf(shop, { id, ...kind }) }))) return;
+    if (!(await act(rules.product, { ...form, id, was: item ?? undefined, variants: item ? own : variantsOf(shop, { id, ...kind }) }))) return;
     say(item ? 'Saved.' : 'Added. Order or count it to put pieces in stock.');
     onClose();
   };
@@ -136,7 +143,7 @@ function Staff() {
     setForm(null);
   };
   return html`<div class="tools"><button class="main" onClick=${() => setForm({ id: crypto.randomUUID(), name: '', role: 'cashier', pin: '', active: true })}>New person</button></div>
-    <ul class="list">${Object.values(shop.staff).map((s) => html`<li key=${s.id}><button class="list-row" onClick=${() => setForm(s)}>
+    <ul class="list">${Object.values(shop.staff).map((s) => html`<li key=${s.id}><button class="list-row" onClick=${() => setForm({ ...s, was: s })}>
       <span>${s.name}<small>${s.active ? '' : 'Cannot sign in'}</small></span><span class="quiet">${ROLES.find(([r]) => r === s.role)[1]}</span></button></li>`)}</ul>
     ${form && html`<${Sheet} title=${form.name || 'New person'} onClose=${() => setForm(null)}><form class="stack" onSubmit=${save}>
       <${Text} label="Name" value=${form.name} onInput=${set('name')} required />
@@ -146,32 +153,49 @@ function Staff() {
       <div class="row end"><button class="main">Save person</button></div></form><//>`}`;
 }
 
+// The owner has to see what comes and what goes before saying yes.
+function aboutBackup(file, { records, shop, isWhole }, here) {
+  const { at } = records.at(-1);
+  const receipt = [...shop.sales.values()].at(-1);
+  const newer = [...here.sales.values()].filter((s) => s.at > at).length;
+  const pieces = sum(Object.keys(shop.stock), (id) => stockOf(shop, id).all);
+  const wallets = sum(['kbz', 'wave', 'card', 'bank'], (id) => balance(shop, id));
+  return [
+    `“${file}” is from ${shop.settings.name}. Its last record is from ${fullDate(at)}, ${clock(at)}.`,
+    receipt ? `The last receipt is ${receipt.no}, from ${fullDate(receipt.at)}.` : 'It has no receipts.',
+    `It has ${many(pieces, 'piece')} in stock, ${format(balance(shop, 'cash'))} Ks in the drawer, and ${format(wallets)} Ks in the wallets and the bank.`,
+    isWhole === null && 'This file comes from an older version. I cannot see if its end is missing, so look at these numbers well.',
+    `Everything here will be replaced with it.${newer ? ` ${many(newer, 'receipt')} here ${newer === 1 ? 'is' : 'are'} newer than the file, and will be lost.` : ''}`,
+  ].filter(Boolean);
+}
+
 function Data() {
   const { shop, log, name, act, say } = useShop();
   const [waiting, setWaiting] = useState(null);
 
   async function save() {
-    const text = toBackup(await log.exportRecords());
+    const records = await log.exportRecords();
+    const text = toBackup(records);
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     link.download = `${name}-${new Date().toLocaleDateString('en-CA')}.json`;
     link.click();
     URL.revokeObjectURL(link.href);
-    await act(rules.backup);
+    await act(rules.backup, { records: records.length });
   }
   async function read(event) {
     const [file] = event.target.files;
     event.target.value = '';
     if (!file) return;
     try {
-      const records = fromBackup(await file.text());
-      const about = `“${file.name}” is complete. It has ${format(records.length)} records, the last from ${fullDate(records.at(-1).at)}.`;
-      setWaiting({ title: 'Replace everything?', records, seen: log.last, text: `${about} Everything here will be replaced with it.` });
+      const backup = readBackup(await file.text());
+      setWaiting({ title: 'Replace everything?', records: backup.records, seen: log.last, text: aboutBackup(file.name, backup, shop) });
     } catch (error) {
       say(error.message, 'bad');
     }
   }
-  const sample = () => setWaiting({ title: 'Start again?', seen: log.last, records: sampleRecords(SHOPS[name]), text: 'Everything you did here will be replaced with fresh sample data.' });
+  const sample = () => setWaiting({ title: 'Start again?', seen: log.last, records: sampleRecords(SHOPS[name]), text: ['Everything you did here will be replaced with fresh sample data.'] });
+  const since = sinceBackup(shop);
   async function replace() {
     try {
       await log.replaceWith(waiting.records, waiting.seen);
@@ -183,13 +207,13 @@ function Data() {
     startOver(name);
   }
   return html`<div class="stack narrow">
-    <p>${shop.seen.size.toLocaleString('en')} records live in this browser, and nowhere else. ${shop.backupAt ? `Last backup asked for: ${fullDate(shop.backupAt)}. Look in your downloads to be sure the file is there.` : 'There is no backup yet.'}</p>
+    <p>${shop.seen.size.toLocaleString('en')} records live in this browser, and nowhere else. ${shop.backupAt ? `Last backup asked for: ${fullDate(shop.backupAt)}. Look in your downloads to be sure the file is there.${since === null ? '' : ` ${many(since, 'record')} came after it.`}` : 'There is no backup yet.'}</p>
     <div class="row"><button class="main" onClick=${save}>Save a backup</button>
       <label class="second file">Open a backup<input type="file" accept="application/json" onChange=${read} /></label></div>
     <p class="quiet">Keep the file on another device. It holds customer names and phone numbers, so keep it private.</p>
     ${SHOPS[name] && html`<h3>Sample shop</h3><p>Try anything you like. You can always start again.</p>
       <div class="row"><button class="second" onClick=${sample}>Start again with the sample</button></div>`}
-    ${waiting && html`<${Sheet} title=${waiting.title} onClose=${() => setWaiting(null)}><p>${waiting.text}</p>
+    ${waiting && html`<${Sheet} title=${waiting.title} onClose=${() => setWaiting(null)}>${waiting.text.map((line) => html`<p>${line}</p>`)}
       <div class="row end"><button class="plain" onClick=${() => setWaiting(null)}>Keep what I have</button>
         <button class="main" onClick=${replace}>Replace it</button></div><//>`}
   </div>`;

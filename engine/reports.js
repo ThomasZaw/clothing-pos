@@ -31,6 +31,9 @@ export function periodOf(kind, now = Date.now(), dates = {}) {
 // From opening to closing. A shop that sells past midnight has one day here and two in the calendar.
 export const tradingDay = (day, now = Date.now()) => ({ from: day.openedAt, to: day.closedAt ?? now });
 
+// How many records are newer than the last backup file. null when nobody knows: no file yet, or one from an older version.
+export const sinceBackup = (shop) => (shop.backupSize === null ? null : shop.seen.size - shop.backupSize - 1);
+
 const inside = ({ from, to }) => ({ at }) => at >= from && at <= to;
 const salesIn = (shop, period) => [...shop.sales.values()].filter(inside(period));
 
@@ -50,7 +53,7 @@ export function profit(shop, period) {
   const sales = -(moved.sales ?? 0) - (moved.returns ?? 0);
   const gross = sales - (moved.cost ?? 0);
   const net = sum(income, (r) => r.amount) - sum(costs, (r) => r.amount);
-  return { sales, gross, net, income, costs, margin: sales ? Math.round((gross / sales) * 100) : 0 };
+  return { sales, gross, net, income, costs };
 }
 
 export function owned(shop) {
@@ -100,7 +103,6 @@ export function counts(shop, period) {
     sales: real.length,
     pieces,
     average: real.length ? Math.round(total / real.length) : 0,
-    perSale: real.length ? pieces / real.length : 0,
   };
 }
 
@@ -140,9 +142,10 @@ export function sellThrough(shop, period, product, sold) {
   const own = Object.values(shop.variants).filter((v) => v.product === product);
   const all = own.map((v) => shop.stock[v.id]?.moves ?? []);
   const firsts = new Set(all.map(([first]) => first));
-  const moves = all.flat().filter((m) => m.place !== 'bad' && inside(period)(m));
-  const before = sum(own, (v) => stockOf(shop, v.id).all) - sum(moves, (m) => m.qty);
-  const arrived = sum(moves.filter((m) => isArrival(m, firsts.has(m))), (m) => m.qty);
+  // What came or went after these days does not change them.
+  const moves = all.flat().filter((m) => m.place !== 'bad');
+  const before = sum(moves.filter((m) => m.at < period.from), (m) => m.qty);
+  const arrived = sum(moves.filter((m) => inside(period)(m) && isArrival(m, firsts.has(m))), (m) => m.qty);
   const had = before + arrived;
   return had > 0 ? Math.min(100, Math.max(0, Math.round((sold / had) * 100))) : 0;
 }

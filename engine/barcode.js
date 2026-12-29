@@ -12,7 +12,7 @@ const PATTERNS = WIDTHS.split(' ');
 const START = 104;
 const END = 106;
 
-export const isBarcode = (text) => /^[ -~]+$/.test(text ?? '');
+export const isBarcode = (text) => typeof text === 'string' && /^[ -~]+$/.test(text);
 
 export function barcodeWidths(text) {
   if (!isBarcode(text)) throw new Error('A barcode can only hold plain letters, numbers and signs from an English keyboard.');

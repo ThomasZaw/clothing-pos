@@ -29,16 +29,17 @@ class Safe extends Component {
     console.error(error);
     this.setState({ broken: true });
   }
-  render({ children }, { broken }) {
+  render({ children, name }, { broken }) {
     if (!broken) return children;
     return html`<div class="page"><h1>This page had a problem</h1>
       <p>Everything you saved is safe. Load the page again to go on.</p>
-      <div class="row"><button class="main" onClick=${() => location.reload()}>Load again</button></div></div>`;
+      <div class="row"><button class="main" onClick=${() => location.reload()}>Load again</button>
+        <button class="second" onClick=${() => startOver(name)}>Empty the open bill and load again</button></div></div>`;
   }
 }
 
 function App() {
-  const { shop, me, setMe, page, go } = useShop();
+  const { shop, me, setMe, page, go, name: id } = useShop();
   const { look, name } = shop.settings;
   const [, Page] = PAGES[page];
 
@@ -72,12 +73,12 @@ function App() {
   return html`<div class="app">
     <nav class="menu" aria-label="Main">
       <p class="mark" aria-hidden="true">${name}</p>
-      ${Object.entries(PAGES).map(([id, [title]]) => html`
-        <button aria-current=${page === id ? 'page' : null} onClick=${() => go(id)}>${title}</button>`)}
+      ${Object.entries(PAGES).map(([key, [title]]) => html`
+        <button aria-current=${page === key ? 'page' : null} onClick=${() => go(key)}>${title}</button>`)}
       <button class="who" onClick=${() => setMe(null)} aria-label=${`Lock. ${shop.staff[me].name} is signed in`}>
         <${Icon} name="lock" /><span>${shop.staff[me].name}</span></button>
     </nav>
-    <main key=${page}><${Safe}><${Page} /><//></main>
+    <main key=${page}><${Safe} name=${id}><${Page} /><//></main>
   </div>`;
 }
 
@@ -105,7 +106,7 @@ async function start() {
     navigator.storage?.persist?.();
     // The look must be there before the first screen, or a dark shop flashes white.
     document.documentElement.dataset.look = log.shop.settings.look;
-    render(html`<${ShopProvider} log=${log} name=${name}><${App} /><//>`, root);
+    render(html`<${Safe} name=${name}><${ShopProvider} log=${log} name=${name}><${App} /><//><//>`, root);
   } catch (error) {
     console.error(error);
     root.textContent = 'The shop could not open. Close other tabs of this shop and load the page again.';

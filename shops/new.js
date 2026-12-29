@@ -20,6 +20,11 @@ export function lettersOf(name) {
   return (second ? first[0] + second[0] : first.slice(0, 2)) || 'NO';
 }
 
+// A row that nobody wrote in. Everything else is an item, and an item without a name must not get lost.
+const isEmptyRow = ({ name, group, colours, price, cost, pieces }) =>
+  !name.trim() && !group.trim() && !colours.length && !price && cost === null && !Object.values(pieces).some(Boolean);
+export const needsName = (item) => !isEmptyRow(item);
+
 // Makes the first records of a real shop, through the same rules as everything else. Nothing in it is invented.
 export function newShop({ owner, pin, items, money, ...answers }, now = Date.now()) {
   const shop = emptyShop();
@@ -37,7 +42,8 @@ export function newShop({ owner, pin, items, money, ...answers }, now = Date.now
   });
 
   const stock = [];
-  for (const item of items.filter((i) => i.name.trim())) {
+  for (const item of items.filter(needsName)) {
+    if (!item.name.trim()) throw new rules.NotAllowed('Give every item a name, or take it off.');
     const id = crypto.randomUUID().slice(0, 8);
     if (!item.colours.length) throw new rules.NotAllowed(`Choose at least one colour for ${item.name}.`);
     const variants = variantsOf(shop, { ...item, id });

@@ -1,7 +1,7 @@
 import { html } from '../vendor/preact-htm.js';
 import { barcodePath } from '../engine/barcode.js';
 import { format, sum } from '../engine/money.js';
-import { returnWords } from '../engine/rules.js';
+import { returnWords, termsOf } from '../engine/rules.js';
 import { clock, fullDate, variantName } from './parts.js';
 
 export const WAYS = { cash: 'Cash', kbz: 'KBZPay', wave: 'WavePay', card: 'Card', bank: 'Bank' };
@@ -42,7 +42,7 @@ export function Receipt({ shop, sale }) {
       <span>${format(line.price * line.qty)}</span>
     </div>`)}
     ${sale.back?.lines.map((line) => html`<div class="r-item">
-      <span>${line.name}<small>${variantName(line)}, came back</small></span>
+      <span>${line.name}<small>${variantName(line)}, ${line.qty > 1 && `${line.qty} `}came back${line.damaged && ', damaged'}</small></span>
       <span>${format(-(line.credit ?? line.total))}</span>
     </div>`)}
     <div class="r-sum">
@@ -56,7 +56,7 @@ export function Receipt({ shop, sale }) {
       ${sale.change > 0 && html`<${Row} name="Change" amount=${sale.change} />`}
     </div>
     <footer>
-      <p>${returnWords(settings)}</p>
+      ${settings.refunds && html`<p>${returnWords(termsOf(shop, sale))}</p>`}
       <p>${settings.thanks}</p>
       <${Barcode} text=${sale.no} />
       <p>${sale.no}</p>
@@ -82,7 +82,7 @@ export function Slip({ shop, item }) {
       <${Row} name="Still to pay" amount=${item.total - item.paid} strong />
     </div>
     <footer>
-      <p>Please collect before ${fullDate(item.collectBy)}.</p>
+      <p>Please collect by ${fullDate(item.collectBy)}.</p>
       ${item.no && html`<${Barcode} text=${item.no} /><p>${item.no}</p>`}
     </footer>
   </article>`;

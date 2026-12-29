@@ -9,11 +9,14 @@ import { useKept, useShop } from './store.js';
 // because people tend to "find" the number they expect.
 export function Count() {
   const { shop, act, say, sure } = useShop();
+  const isLine = ([id, line]) => id in shop.variants && [line?.counted, line?.expected].every(Number.isSafeInteger);
+  const isDraft = (d) => typeof d.id === 'string' && ['shop', 'store'].includes(d.place) && typeof d.costs === 'object'
+    && [d.counted, d.zeros ?? {}].every((all) => Object.entries(all).every(isLine));
   const groups = [...new Set(Object.values(shop.products).map((p) => p.group))];
   const fresh = () => ({ id: crypto.randomUUID(), place: 'shop', group: groups[0], counted: {}, zeros: null, note: '', costs: {} });
   // Counting a rack takes long, so the count stays here when somebody opens another page or the till locks.
   // zeros is what the system said about the skipped sizes when someone ticked "we have none". Later deliveries stay.
-  const [draft, keep] = useKept('count', fresh);
+  const [draft, keep] = useKept('count', fresh, isDraft);
   const { id, place, group, counted, zeros, note, costs } = draft;
   const change = (changes) => keep({ ...draft, ...changes });
   const [checking, setChecking] = useState(false);
@@ -94,7 +97,7 @@ export function Count() {
       <${Pick} small label="Place" value=${place} onPick=${(p) => go({ place: p })} options=${[['shop', 'Shop floor'], ['store', 'Storeroom']]} />
       <${Pick} small label="Group" value=${group} onPick=${(g) => go({ group: g })} options=${groups.map((g) => [g, g])} />
     </div>
-    <p class="quiet">Scan each tag, or tap plus. A size with a small line is not counted yet. If there are none, tap minus.</p>
+    <p class="quiet">Scan each tag, or tap plus. A size with a small line is not counted yet. If there are none, tap minus until it says 0.</p>
     <ul class="list">${variants.map((variant) => html`<li class="list-row flat" key=${variant.id}>
       <${Photo} of=${variant.photo} />
       <span>${shop.products[variant.product].name}<small>${variantName(variant)}</small></span>
