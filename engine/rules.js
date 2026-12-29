@@ -849,9 +849,11 @@ const SETTINGS = {
 export const NEEDED = Object.keys(SETTINGS);
 SETTINGS.refunds = [(text) => ['money', 'exchange'].includes(text), 'Choose if the shop gives money back.'];
 
-export function settings(shop, by, data) {
+// was is what the form showed for the same fields.
+export function settings(shop, by, { was, ...data }) {
   if (Object.keys(shop.staff).length) mustBe(shop, by, 'setup');
   for (const [key, value] of Object.entries(data)) {
+    if (was) unchanged([was[key]], [shop.settings[key]]);
     const [isGood, message] = SETTINGS[key] ?? [];
     if (isGood && !isGood(value)) stop(message);
   }

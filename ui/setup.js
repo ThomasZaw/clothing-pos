@@ -45,7 +45,7 @@ function ShopDetails() {
     // A level without a name is one the owner took away.
     const now = { ...form, levels: form.levels.filter((l) => l.name.trim()) };
     const changed = Object.entries(now).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(first[key]));
-    if (changed.length && !(await act(rules.settings, Object.fromEntries(changed)))) return;
+    if (changed.length && !(await act(rules.settings, { ...Object.fromEntries(changed), was: first }))) return;
     setFirst({ ...settings });
     setForm({ ...settings });
     say('Saved.');

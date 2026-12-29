@@ -847,3 +847,15 @@ test('last 35: the shop knows how many records the last backup file had', () => 
   run(rules.hold, { cart: { lines: [] } });
   assert.equal(sinceBackup(shop), 1);
 });
+
+test('an old Setup form cannot bring back old member levels', () => {
+  const { shop, run } = smallShop();
+  run(rules.settings, { levels: [{ name: 'Linen', from: 100000, percent: 5 }] });
+  const was = structuredClone(shop.settings);
+  const [linen] = was.levels;
+  run(rules.settings, { levels: [{ ...linen, percent: 7 }], was });
+  refuses(() => rules.settings(shop, 'boss', { levels: [{ ...linen, from: 200000 }], was }), /another window/);
+  // Another field of the same old form is fine.
+  assert.deepEqual(rules.settings(shop, 'boss', { phone: '09770001222', was }).data, { phone: '09770001222' });
+  assert.equal(shop.settings.levels[0].percent, 7);
+});
